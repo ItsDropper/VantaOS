@@ -67,8 +67,9 @@ void paging_initialize(void);
 /* CPU-reported physical address limit, initialized with paging. */
 uint64_t paging_physical_address_limit(void);
 /*
- * Make a physical firmware-table range between 1 GiB and 3 GiB readable at the
- * same virtual address (uncached). Returns 1 when the whole range is reachable.
+ * Map a firmware-table range. Physical 1-3 GiB is identity-mapped; physical
+ * 3-4 GiB is mapped through the shared virtual 4-5 GiB alias. Returns 1 only
+ * when the complete range is reachable without overlapping kernel windows.
  */
 int paging_map_firmware_range(uint64_t physical_address, uint64_t length);
 /* Return a readable kernel virtual alias for a validated firmware range. */

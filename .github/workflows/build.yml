@@ -159,7 +159,7 @@ jobs:
             -o /tmp/vantaos-smbios-inventory-test
           /tmp/vantaos-smbios-inventory-test
 
-      - name: Test validated ACPI FADT, DSDT and SSDT discovery
+      - name: Test validated ACPI MADT, FADT, DSDT and SSDT discovery
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
             scripts/test_acpi_tables.c arch/x86_64/acpi.c \

@@ -635,19 +635,13 @@ static EFI_STATUS refresh_memory_map(
              length > UEFI_MAX_PHYSICAL_ADDRESS - descriptor->PhysicalStart))
             saw_usable_memory_above_4g = 1;
 
-        if (boot_info->memory_region_count >=
-            VANTA_BOOT_INFO_MAX_MEMORY_REGIONS)
+        if (!vanta_boot_info_append_memory_region(
+                boot_info, descriptor->PhysicalStart, length,
+                normalize_efi_memory_type(descriptor->Type)))
         {
-            serial_write("VANTAOS_UEFI_MEMORY_MAP_CAPACITY_FAIL\n");
+            serial_write("VANTAOS_UEFI_MEMORY_MAP_CAPACITY_FAIL\\n");
             return EFI_UNSUPPORTED;
         }
-
-        vanta_memory_region_t* region =
-            &boot_info->memory_regions[boot_info->memory_region_count++];
-        region->base = descriptor->PhysicalStart;
-        region->length = length;
-        region->type = normalize_efi_memory_type(descriptor->Type);
-        region->reserved = 0;
     }
 
     if (boot_info->memory_region_count == 0)

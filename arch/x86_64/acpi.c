@@ -14,11 +14,10 @@
 #include <stdint.h>
 
 /*
- * Firmware tables are read at their physical address. The first GiB is
- * permanently identity-mapped; paging_map_firmware_range() maps the 1-3 GiB
- * window on demand, where real UEFI firmware commonly places ACPI tables.
+ * Firmware tables are read through validated kernel aliases. The first GiB
+ * is permanently identity-mapped, 1-3 GiB is mapped identity on demand, and
+ * physical 3-4 GiB is exposed in a separate 4-5 GiB virtual window.
  */
-#define ACPI_IDENTITY_LIMIT 0xC0000000ULL
 #define ACPI_MAX_TABLE_SIZE (16U * 1024U * 1024U)
 #define ACPI_RSDP_VALID_FLAG (1U << 3)
 

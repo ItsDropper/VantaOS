@@ -97,6 +97,48 @@ typedef struct vanta_boot_info
     uint64_t legacy_mmap_length;
 } vanta_boot_info_t;
 
+/*
+ * Append a normalized memory-map region, merging only directly adjacent
+ * regions with identical semantics. Firmware maps commonly split one usable
+ * range into several descriptors; coalescing prevents harmless fragmentation
+ * from exhausting the fixed handoff table. Input order is preserved.
+ */
+static inline int vanta_boot_info_append_memory_region(
+    vanta_boot_info_t* info, uint64_t base, uint64_t length, uint32_t type)
+{
+    if (!info || length > UINT64_MAX - base ||
+        info->memory_region_count > VANTA_BOOT_INFO_MAX_MEMORY_REGIONS)
+        return 0;
+    if (length == 0U)
+        return 1;
+
+    if (info->memory_region_count != 0U)
+    {
+        vanta_memory_region_t* previous =
+            &info->memory_regions[info->memory_region_count - 1U];
+        if (previous->type == type &&
+            previous->length <= UINT64_MAX - previous->base &&
+            previous->base + previous->length == base)
+        {
+            if (length > UINT64_MAX - previous->length)
+                return 0;
+            previous->length += length;
+            return 1;
+        }
+    }
+
+    if (info->memory_region_count == VANTA_BOOT_INFO_MAX_MEMORY_REGIONS)
+        return 0;
+
+    vanta_memory_region_t* region =
+        &info->memory_regions[info->memory_region_count++];
+    region->base = base;
+    region->length = length;
+    region->type = type;
+    region->reserved = 0U;
+    return 1;
+}
+
 /* Kernel-owned normalized handoff retained for the kernel lifetime. */
 const vanta_boot_info_t* kernel_get_boot_info(void);
 

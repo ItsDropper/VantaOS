@@ -40,6 +40,38 @@ static inline unsigned long long read_tsc(void)
 static unsigned long long boot_gdt;
 static unsigned long long boot_interrupts;
 
+#ifdef VANTAOS_PMM_HIGH_MEMORY_TEST
+static void pmm_high_memory_boot_probe(void)
+{
+    const uint64_t minimum = 0x100000000ULL;
+    void* frame = pmm_alloc_block_in_range(
+        minimum, PMM_MAX_PHYSICAL_ADDRESS);
+    if (!frame)
+    {
+        serial_write(pmm_get_total_blocks() <= minimum / PAGE_SIZE ?
+                     "VANTAOS_PMM_HIGH_MEMORY_SKIPPED\n" :
+                     "VANTAOS_PMM_HIGH_MEMORY_FAIL\n");
+        return;
+    }
+
+    uint64_t physical = paging_virtual_to_physical(
+        (uintptr_t)frame, PAGE_SIZE);
+    int ok = physical >= minimum && physical < PMM_MAX_PHYSICAL_ADDRESS;
+    if (ok)
+    {
+        volatile uint64_t* probe = (volatile uint64_t*)frame;
+        uint64_t original = *probe;
+        *probe = 0x56414E5441484947ULL;
+        ok = *probe == 0x56414E5441484947ULL;
+        *probe = original;
+    }
+
+    pmm_free_block(frame);
+    serial_write(ok ? "VANTAOS_PMM_HIGH_MEMORY_OK\n" :
+                      "VANTAOS_PMM_HIGH_MEMORY_FAIL\n");
+}
+#endif
+
 void kernel_initialize(const vanta_boot_info_t* boot_info)
 {
     ktrace_emit(KTRACE_EVENT_BOOT_PHASE, KTRACE_CPU_UNKNOWN, 0U, 1U);
@@ -54,6 +86,9 @@ void kernel_initialize(const vanta_boot_info_t* boot_info)
 
     paging_initialize(boot_info);
     pmm_initialize(boot_info);
+#ifdef VANTAOS_PMM_HIGH_MEMORY_TEST
+    pmm_high_memory_boot_probe();
+#endif
     ktrace_emit(KTRACE_EVENT_BOOT_PHASE, KTRACE_CPU_UNKNOWN, 2U,
                 pmm_is_initialized() ? 1U : 0U);
     interrupts_initialize();

@@ -44,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x build.sh
-          export VANTAOS_SELF_TEST=1 VANTAOS_DEBUG_PORT=1
+          export VANTAOS_PMM_HIGH_MEMORY_TEST=1 VANTAOS_DEBUG_PORT=1
           ./build.sh
           make uefi
           test -s VantaOS-UEFI.img

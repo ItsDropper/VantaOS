@@ -212,7 +212,7 @@ def run_profile(name: str, cpus: int, memory: str,
             for marker in REQUIRED:
                 if marker not in output_lines:
                     fail(f"missing required standalone marker {marker}", *logs)
-            if name == "above-4g-ram" and "VANTAOS_UEFI_MEMORY_MAP_ABOVE_4G" not in output_lines:
+            if name == "above-4g-ram" and "VANTAOS_UEFI_USABLE_MEMORY_ABOVE_4G" not in output_lines:
                 fail("UEFI firmware did not expose a memory descriptor above 4 GiB", *logs)
             usb_devices = [line for line in output_lines if line.startswith("VANTAOS_HW_USB_DEVICE ")]
             if len(usb_devices) < 3:

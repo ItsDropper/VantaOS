@@ -206,8 +206,7 @@ static int apic_initialize_ioapic_mode(void)
     ioapic = NULL;
 
     if (!cpu_has_apic() || !acpi_discover_platform(&platform_info) ||
-        platform_info.local_apic_address >= 0x100000000ULL ||
-        platform_info.io_apic_address >= 0x100000000ULL)
+        !apic_ioapic_mmio_base_valid(platform_info.io_apic_address))
     {
         serial_write("VANTAOS_APIC_UNAVAILABLE\n");
         return 0;
@@ -224,6 +223,20 @@ static int apic_initialize_ioapic_mode(void)
 
     uint64_t base = read_msr(IA32_APIC_BASE_MSR);
     x2apic_mode = (base & APIC_BASE_X2APIC) != 0U;
+
+    /*
+     * x2APIC accesses the local controller exclusively through MSRs, so the
+     * MADT's local-APIC MMIO address is not used in that mode. In xAPIC mode,
+     * accept the full 36-bit IA32_APIC_BASE range instead of imposing a
+     * 4 GiB ceiling; paging_map_mmio_page validates the CPU physical limit.
+     */
+    if (!x2apic_mode &&
+        !apic_xapic_mmio_base_valid(platform_info.local_apic_address))
+    {
+        serial_write("VANTAOS_APIC_XAPIC_BASE_INVALID\n");
+        return 0;
+    }
+
     if ((x2apic_mode || topology_needs_x2apic) && !cpu_has_x2apic())
     {
         serial_write("VANTAOS_APIC_X2APIC_UNSUPPORTED\n");
@@ -587,7 +600,7 @@ int apic_initialize_cpu(uint32_t expected_apic_id)
     }
     else
     {
-        if (platform_info.local_apic_address >= 0x100000000ULL ||
+        if (!apic_xapic_mmio_base_valid(platform_info.local_apic_address) ||
             (base & APIC_BASE_X2APIC))
             return 0;
         if (base & APIC_BASE_ENABLE)

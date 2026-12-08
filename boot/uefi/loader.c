@@ -17,6 +17,7 @@
 #define UEFI_KERNEL_PATH L"\\EFI\\VANTA\\KERNEL.ELF"
 #define UEFI_MAX_KERNEL_SIZE (64U * 1024U * 1024U)
 #define UEFI_MAX_MEMORY_MAP_SIZE (256U * 1024U)
+#define UEFI_MEMORY_DESCRIPTOR_VERSION 1U
 #define UEFI_MAX_PHYSICAL_ADDRESS 0x100000000ULL
 #define UEFI_MAX_FRAMEBUFFER_SPAN (16ULL * 1024ULL * 1024ULL)
 #define UEFI_MAX_FRAMEBUFFER_PAGES 4096U
@@ -592,8 +593,11 @@ static EFI_STATUS refresh_memory_map(
         BS->GetMemoryMap, 5, map_size, map_buffer, map_key,
         &descriptor_size, &descriptor_version
     );
-    if (EFI_ERROR(status) || descriptor_size < sizeof(EFI_MEMORY_DESCRIPTOR) ||
-        descriptor_size == 0 || *map_size > map_capacity)
+    if (EFI_ERROR(status) ||
+        descriptor_version != UEFI_MEMORY_DESCRIPTOR_VERSION ||
+        descriptor_size < sizeof(EFI_MEMORY_DESCRIPTOR) ||
+        descriptor_size % sizeof(UINT64) != 0U ||
+        *map_size > map_capacity || *map_size % descriptor_size != 0U)
     {
         serial_write("VANTAOS_UEFI_MEMORY_MAP_GET_FAIL\n");
         return EFI_LOAD_ERROR;
@@ -617,6 +621,11 @@ static EFI_STATUS refresh_memory_map(
             (EFI_MEMORY_DESCRIPTOR*)((UINT8*)map_buffer + offset);
         if (descriptor->NumberOfPages == 0)
             continue;
+        if ((descriptor->PhysicalStart & (EFI_PAGE_SIZE - 1U)) != 0U)
+        {
+            serial_write("VANTAOS_UEFI_MEMORY_MAP_ALIGNMENT_FAIL\n");
+            return EFI_LOAD_ERROR;
+        }
         if (descriptor->NumberOfPages > UINT64_MAX / EFI_PAGE_SIZE)
         {
             serial_write("VANTAOS_UEFI_MEMORY_MAP_OVERFLOW_FAIL\n");

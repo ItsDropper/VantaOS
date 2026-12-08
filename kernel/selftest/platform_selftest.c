@@ -262,9 +262,42 @@ static void user_mapping_probe(void)
         "VANTAOS_USER_MAPPING_FAIL\n");
 }
 
+static void high_memory_allocator_probe(void)
+{
+    const uint64_t high_memory_start = 0x100000000ULL;
+    void* frame = pmm_alloc_block_in_range(
+        high_memory_start, PMM_MAX_PHYSICAL_ADDRESS);
+    if (!frame)
+    {
+        serial_write(pmm_get_total_blocks() <=
+                     high_memory_start / PAGE_SIZE ?
+                     "VANTAOS_PMM_HIGH_MEMORY_SKIPPED\n" :
+                     "VANTAOS_PMM_HIGH_MEMORY_FAIL\n");
+        return;
+    }
+
+    uint64_t physical = paging_virtual_to_physical(
+        (uintptr_t)frame, PAGE_SIZE);
+    int ok = physical >= high_memory_start &&
+             physical < PMM_MAX_PHYSICAL_ADDRESS;
+    if (ok)
+    {
+        volatile uint64_t* probe = (volatile uint64_t*)frame;
+        uint64_t original = *probe;
+        *probe = 0x56414E5441484947ULL;
+        ok = *probe == 0x56414E5441484947ULL;
+        *probe = original;
+    }
+
+    pmm_free_block(frame);
+    serial_write(ok ? "VANTAOS_PMM_HIGH_MEMORY_OK\n" :
+                      "VANTAOS_PMM_HIGH_MEMORY_FAIL\n");
+}
+
 void kernel_platform_selftest(void)
 {
     spinlock_primitive_probe();
+    high_memory_allocator_probe();
     kernel_mapping_probe();
     int tlb_shootdown_ok = paging_tlb_shootdown(
         paging_get_kernel_address_space(), (uintptr_t)0xC0000000ULL);

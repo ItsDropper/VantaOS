@@ -1473,6 +1473,310 @@ jobs:
                 exit 1
               fi
             done
+            if ! grep -Eq '^VANTAOS_PMM_HIGH_MEMORY_(OK|SKIPPED)
+            if [ "$cpus" -gt 1 ] && ! grep -q "^VANTAOS_SMP_SCHEDULER_STRESS_OK" "$log"; then
+              echo "Cross-CPU scheduler stress did not pass at ${memory} MiB."
+              cat "$log"
+              exit 1
+            fi
+            if [ "$cpus" -gt 1 ] && ! grep -q "^VANTAOS_SMP_REMOTE_WAKE_OK" "$log"; then
+              echo "Remote process wakeup did not pass at ${memory} MiB."
+              cat "$log"
+              exit 1
+            fi
+            if [ "$cpus" -gt 1 ] && ! grep -q "^VANTAOS_SMP_MIGRATION_OK" "$log"; then
+              echo "Cross-CPU process migration did not pass at ${memory} MiB."
+              cat "$log"
+              exit 1
+            fi
+            echo "All required markers passed at ${memory} MiB."
+          done
+
+          # The second boot reuses the first boot's writable disk image.
+          grep -q '^VANTAOS_FAT32_REBOOT_PERSIST_OK' boot-512m-2cpu.log
+          grep -q 'VANTAOS_SETTINGS_PERSIST_OK' boot-512m-2cpu.log
+          grep -q 'VANTAOS_DESKTOP_THEME_CONFIG_OK' boot-512m-2cpu.log
+
+      - name: Build the UEFI boot manager and EFI system image
+        if: steps.scope.outputs.full == '1'
+        run: make uefi
+
+      - name: UEFI/OVMF boot and kernel handoff regression test
+        if: steps.scope.outputs.full == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          code_firmware=""
+          vars_template=""
+          for suffix in "" "_4M"; do
+            code_candidate="/usr/share/OVMF/OVMF_CODE${suffix}.fd"
+            vars_candidate="/usr/share/OVMF/OVMF_VARS${suffix}.fd"
+            if [ -s "$code_candidate" ] && [ -s "$vars_candidate" ]; then
+              code_firmware="$code_candidate"
+              vars_template="$vars_candidate"
+              break
+            fi
+          done
+          if [ -z "$code_firmware" ]; then
+            code_firmware="$(find /usr/share -maxdepth 4 -name 'OVMF_CODE*.fd' -print -quit)"
+            vars_template="${code_firmware/OVMF_CODE/OVMF_VARS}"
+          fi
+          test -n "$code_firmware" && test -s "$code_firmware"
+          test -n "$vars_template" && test -s "$vars_template"
+          echo "Using OVMF firmware: $code_firmware"
+          test -s VantaOS-UEFI.img
+          cp "$vars_template" OVMF_VARS.fd
+
+          log=uefi-boot.log
+          set +e
+          timeout 20s qemu-system-x86_64 \
+            -machine pc \
+            -cpu max \
+            -smp 2 \
+            -m 512M \
+            -drive if=pflash,format=raw,readonly=on,file="$code_firmware" \
+            -drive if=pflash,format=raw,file=OVMF_VARS.fd \
+            -drive file=VantaOS-UEFI.img,format=raw,if=ide,index=0 \
+            -drive file=vantaos.img,format=raw,if=ide,index=1 \
+            -display none \
+            -serial "file:$log" \
+            -monitor none \
+            -no-reboot
+          result=$?
+          set -e
+
+          if [ "$result" -ne 124 ]; then
+            echo "UEFI QEMU exited before the smoke-test timeout (exit code $result)."
+            cat "$log" 2>/dev/null || true
+            exit 1
+          fi
+
+          sleep 1
+          if grep -Eq '^VANTAOS_[A-Z0-9_]*_FAIL' "$log"; then
+            echo "A UEFI/kernel self-test emitted a failure marker."
+            cat "$log"
+            exit 1
+          fi
+
+          required_uefi_markers=(
+            VANTAOS_UEFI_LOADER_START
+            VANTAOS_UEFI_ELF_LOADED
+            VANTAOS_UEFI_EXIT_BOOT_SERVICES_OK
+            VANTAOS_UEFI_KERNEL_HANDOFF
+            VANTAOS_UEFI_KERNEL_ENTRY
+            VANTAOS_UEFI_BOOT_INFO_READY
+            VANTAOS_APIC_LOCAL_OK
+            VANTAOS_SMP_TOPOLOGY_OK
+            VANTAOS_SMP_TOPOLOGY_VALIDATION_OK
+            VANTAOS_SMP_TIMER_CALIBRATION_OK
+            VANTAOS_SMP_AP_START_OK
+            VANTAOS_SMP_LOCAL_TIMER_OK
+            VANTAOS_SMP_RESCHEDULE_IPI_OK
+            VANTAOS_SMP_RESCHEDULE_PENDING_OK
+            VANTAOS_SMP_IDLE_CONTEXTS_OK
+            VANTAOS_TLB_SHOOTDOWN_OK
+            VANTAOS_PMM_BOOT_INFO_OK
+            VANTAOS_VM_DEMAND_PAGING_OK
+            VANTAOS_BOOT_OK
+          )
+          for marker in "${required_uefi_markers[@]}"; do
+            if ! grep -q "^${marker}" "$log"; then
+              echo "Missing required UEFI marker '${marker}'."
+              cat "$log" 2>/dev/null || true
+              exit 1
+            fi
+          done
+          echo "UEFI loader reached the VantaOS kernel under OVMF."
+
+      - name: Capture graphical desktop after boot
+        if: steps.scope.outputs.full == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p media
+          rm -f /tmp/vantaos-monitor.sock /tmp/vantaos-desktop.ppm
+          xvfb-run -a qemu-system-x86_64 \
+            -machine pc \
+            -m 512M \
+            -smp 2 \
+            -vga std \
+            -drive file=VantaOS.iso,media=cdrom,format=raw \
+            -drive file=vantaos-regression.img,if=ide,format=raw \
+            -boot order=d \
+            -display sdl \
+            -serial file:desktop-boot.log \
+            -monitor unix:/tmp/vantaos-monitor.sock,server,nowait \
+            -no-reboot >/tmp/vantaos-desktop-qemu.log 2>&1 &
+          qemu_pid=$!
+          cleanup() {
+            kill "$qemu_pid" 2>/dev/null || true
+            wait "$qemu_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          booted=0
+          for attempt in $(seq 1 60); do
+            if grep -q '^VANTAOS_BOOT_OK' desktop-boot.log 2>/dev/null; then
+              booted=1
+              break
+            fi
+            if ! kill -0 "$qemu_pid" 2>/dev/null; then
+              cat /tmp/vantaos-desktop-qemu.log
+              cat desktop-boot.log 2>/dev/null || true
+              exit 1
+            fi
+            sleep 1
+          done
+          if [ "$booted" -ne 1 ]; then
+            echo "QEMU did not reach VANTAOS_BOOT_OK for the desktop screenshot."
+            cat desktop-boot.log 2>/dev/null || true
+            cat /tmp/vantaos-desktop-qemu.log
+            exit 1
+          fi
+
+          # The default boot path must not enter the optional recovery UI.
+          ! grep -q "VANTAOS_RECOVERY_ENTER" desktop-boot.log
+
+          # Give the desktop renderer a moment to draw its first complete frame.
+          sleep 3
+          # The QEMU monitor stays connected; bound the client lifetime after
+          # sending the one screendump command rather than waiting for EOF.
+          printf 'screendump /tmp/vantaos-desktop.ppm\n' |
+            timeout 5s socat -T 1 - UNIX-CONNECT:/tmp/vantaos-monitor.sock || true
+          for attempt in $(seq 1 10); do
+            test -s /tmp/vantaos-desktop.ppm && break
+            sleep 1
+          done
+          test -s /tmp/vantaos-desktop.ppm
+          convert /tmp/vantaos-desktop.ppm -strip media/desktop.png
+          test -s media/desktop.png
+          identify media/desktop.png
+
+      - name: Upload recovery screenshot artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vantaos-recovery-screenshot
+          path: media/recovery.png
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload boot screenshot artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vantaos-desktop-screenshot
+          path: media/desktop.png
+          if-no-files-found: ignore
+          retention-days: 14
+
+  refresh-screenshot:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && !contains(github.event.head_commit.message, '[skip ci]')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out master
+        uses: actions/checkout@v4
+
+      - name: Download freshly captured desktop screenshot
+        uses: actions/download-artifact@v4
+        with:
+          name: vantaos-desktop-screenshot
+          path: /tmp/vantaos-screenshot
+
+      - name: Replace tracked desktop screenshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s /tmp/vantaos-screenshot/desktop.png
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Other merges can update master while the screenshot job is running.
+          # Rebase the replacement onto the newest master on every retry instead
+          # of letting a perfectly good screenshot update lose a push race.
+          for attempt in 1 2 3 4 5; do
+            echo "Refreshing desktop screenshot (attempt $attempt/5)..."
+            git fetch origin master
+            git reset --hard origin/master
+            cp /tmp/vantaos-screenshot/desktop.png media/desktop.png
+            test -s media/desktop.png
+            git add media/desktop.png
+
+            if git diff --cached --quiet; then
+              echo "The tracked desktop screenshot is already current."
+              exit 0
+            fi
+
+            git commit -m "ci: refresh desktop screenshot [skip ci]"
+            if git push origin HEAD:master; then
+              echo "Updated media/desktop.png on master."
+              exit 0
+            fi
+            echo "master moved during the push; retrying against its latest commit."
+          done
+
+          echo "Could not update media/desktop.png after 5 attempts."
+          exit 1
+
+      - name: Exercise x2APIC mode and SMP startup in QEMU
+        if: steps.scope.outputs.full == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp isodir/boot/kernel.bin /tmp/vantaos-kernel-normal.bin
+          make OBJDIR=build/obj-x2apic VANTAOS_SELF_TEST=1 \
+            VANTAOS_FORCE_X2APIC_TEST=1 kernel.bin
+          cp kernel.bin isodir/boot/kernel.bin
+          grub-mkrescue -o VantaOS-x2apic.iso isodir
+          cp /tmp/vantaos-kernel-normal.bin isodir/boot/kernel.bin
+          cp nvme-fat32-template.img x2apic-test.img
+
+          log=x2apic-qemu.log
+          set +e
+          timeout 35s qemu-system-x86_64 \
+            -machine pc -cpu max -smp 4 -m 512M \
+            -drive file=VantaOS-x2apic.iso,media=cdrom,format=raw \
+            -drive file=x2apic-test.img,if=ide,format=raw \
+            -boot order=d -display none -serial "file:$log" \
+            -monitor none -no-reboot
+          result=$?
+          set -e
+          if [ "$result" -ne 124 ]; then
+            echo "x2APIC QEMU boot exited before the smoke-test timeout ($result)."
+            cat "$log" 2>/dev/null || true
+            exit 1
+          fi
+          sleep 1
+          if grep -Eq '^VANTAOS_[A-Z0-9_]*_FAIL' "$log"; then
+            echo "x2APIC QEMU boot emitted a failure marker."
+            cat "$log"
+            exit 1
+          fi
+          for marker in \
+            VANTAOS_APIC_X2APIC_LOCAL_OK \
+            VANTAOS_SMP_TOPOLOGY_OK \
+            VANTAOS_SMP_AP_START_OK \
+            VANTAOS_SMP_WORK_OK \
+            VANTAOS_SMP_LOCAL_TIMER_OK \
+            VANTAOS_SMP_RESCHEDULE_IPI_OK \
+            VANTAOS_SMP_IDLE_CONTEXTS_OK \
+            VANTAOS_BOOT_OK; do
+            if ! grep -q "$marker" "$log"; then
+              echo "Missing x2APIC QEMU marker: $marker"
+              cat "$log"
+              exit 1
+            fi
+          done
+          echo "x2APIC mode, AP startup, timer and IPI path passed in QEMU."
+ "$log"; then
+              echo "High-memory allocator probe did not report a result at ${memory} MiB."
+              cat "$log" 2>/dev/null || true
+              exit 1
+            fi
             if [ "$cpus" -gt 1 ] && ! grep -q "^VANTAOS_SMP_SCHEDULER_STRESS_OK" "$log"; then
               echo "Cross-CPU scheduler stress did not pass at ${memory} MiB."
               cat "$log"

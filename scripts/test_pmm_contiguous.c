@@ -11,7 +11,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#define HIGH_TEST_BASE 0x40000000ULL
+#define HIGH_TEST_BASE 0x100000000ULL
 static unsigned char high_test_ram[0x400000];
 
 uint64_t paging_physical_address_limit(void) { return PMM_MAX_PHYSICAL_ADDRESS; }
@@ -19,13 +19,14 @@ int paging_direct_map_covers_range(uint64_t physical, uint64_t length)
 {
     if (length == 0U || length > UINT64_MAX - physical) return 0;
     uint64_t end = physical + length;
-    return end <= HIGH_TEST_BASE ||
+    return end <= PMM_IDENTITY_MAP_LIMIT ||
            (physical >= HIGH_TEST_BASE &&
             end <= HIGH_TEST_BASE + sizeof(high_test_ram));
 }
 uintptr_t paging_physical_to_virtual(uint64_t physical, uint64_t length)
 {
-    if (physical < HIGH_TEST_BASE && length <= HIGH_TEST_BASE - physical)
+    if (physical < PMM_IDENTITY_MAP_LIMIT &&
+        length <= PMM_IDENTITY_MAP_LIMIT - physical)
         return (uintptr_t)physical;
     if (!paging_direct_map_covers_range(physical, length)) return 0U;
     return (uintptr_t)(high_test_ram + (size_t)(physical - HIGH_TEST_BASE));
@@ -33,7 +34,8 @@ uintptr_t paging_physical_to_virtual(uint64_t physical, uint64_t length)
 uint64_t paging_virtual_to_physical(uintptr_t virtual_address, uint64_t length)
 {
     uintptr_t base = (uintptr_t)high_test_ram;
-    if (virtual_address < HIGH_TEST_BASE && length <= HIGH_TEST_BASE - virtual_address)
+    if (virtual_address < PMM_IDENTITY_MAP_LIMIT &&
+        length <= PMM_IDENTITY_MAP_LIMIT - virtual_address)
         return (uint64_t)virtual_address;
     if (virtual_address >= base && length <= sizeof(high_test_ram) &&
         virtual_address - base <= sizeof(high_test_ram) - length)

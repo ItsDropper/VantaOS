@@ -44,8 +44,9 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x build.sh
-          VANTAOS_DEBUG_PORT=1 ./build.sh
-          VANTAOS_DEBUG_PORT=1 make uefi
+          export VANTAOS_SELF_TEST=1 VANTAOS_DEBUG_PORT=1
+          ./build.sh
+          make uefi
           test -s VantaOS-UEFI.img
           test -s BOOTX64.EFI
           test -s kernel-uefi.elf

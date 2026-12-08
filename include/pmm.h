@@ -26,14 +26,16 @@ void* pmm_alloc_block_any(void);
 /* Allocate a frame in [min_address, max_address_exclusive). */
 void* pmm_alloc_block_in_range(uint64_t min_address,
                                uint64_t max_address_exclusive);
-/* Allocate one complete frame below an exclusive physical-address limit. */
+/* Allocate one frame below an exclusive physical limit. The returned pointer
+ * is identity-mapped below 1 GiB and direct-mapped for higher RAM. */
 void* pmm_alloc_block_below(uint64_t max_address_exclusive);
-/* Atomically reserve a physically contiguous run of page frames. */
+/* Atomically reserve a contiguous run; base_address is a kernel virtual pointer. */
 int pmm_alloc_contiguous_blocks(uint32_t count, void **base_address);
 /* Contiguous variant; the complete run must end at or below the limit. */
 int pmm_alloc_contiguous_blocks_below(uint32_t count,
                                       uint64_t max_address_exclusive,
                                       void **base_address);
+/* Free a pointer returned by a PMM allocator (identity or direct-map alias). */
 void pmm_free_block(void* ptr);
 uint32_t pmm_get_total_blocks(void);
 uint32_t pmm_get_used_blocks(void);

@@ -207,5 +207,27 @@ int main(void)
     pmm_free_block(high_run);
     pmm_free_block((void*)((uintptr_t)high_run + PAGE_SIZE));
     assert(pmm_get_free_blocks() == 1023U);
+
+    /* A high usable descriptor without a direct-map PDE must stay reserved. */
+    memset(&info, 0, sizeof(info));
+    info.magic = VANTA_BOOT_INFO_MAGIC;
+    info.struct_size = sizeof(info);
+    info.version = VANTA_BOOT_INFO_VERSION;
+    info.source = VANTA_BOOT_SOURCE_MULTIBOOT1;
+    info.flags = VANTA_BOOT_FLAG_MEMORY_MAP_VALID;
+    info.memory_region_count = 1U;
+    info.kernel_image_start = 0x100000ULL;
+    info.kernel_image_end = 0x101000ULL;
+    info.memory_regions[0] = (vanta_memory_region_t){
+        .base = HIGH_TEST_BASE + 0x800000ULL,
+        .length = 0x200000ULL,
+        .type = VANTA_MEMORY_USABLE
+    };
+    pmm_initialize(&info);
+    assert(pmm_is_initialized());
+    assert(pmm_get_total_blocks() >
+           (HIGH_TEST_BASE + 0x800000ULL) / PAGE_SIZE);
+    assert(pmm_get_free_blocks() == 0U);
+    assert(pmm_alloc_block_any() == 0);
     return 0;
 }

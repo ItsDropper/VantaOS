@@ -20,6 +20,7 @@ PROFILES = (
     ("single-core-512m", 1, "512M"),
     ("dual-core-1g", 2, "1G"),
     ("quad-core-2g", 4, "2G"),
+    ("above-4g-ram", 2, "4608M"),
 )
 REQUIRED = (
     "VANTAOS_UEFI_LOADER_START",

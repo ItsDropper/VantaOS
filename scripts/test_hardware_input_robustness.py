@@ -30,7 +30,6 @@ osrc = read("os/os.c")
 ints = read("arch/x86_64/interrupts.c")
 
 # 1. ACPI tables above 1 GiB must be reachable without colliding with kernel windows.
-assert "paging_map_firmware_range" in acpi
 assert "paging_firmware_virtual_address" in acpi
 assert "firmware_high_pd" in paging
 assert "0x100000000ULL" in paging

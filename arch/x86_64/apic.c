@@ -609,7 +609,7 @@ int apic_initialize_cpu(uint32_t expected_apic_id)
             write_msr(IA32_APIC_BASE_MSR, base);
         }
         base &= ~APIC_XAPIC_BASE_MASK;
-        base |= (platform_info.local_apic_address & 0x0000000FFFFF000ULL) |
+        base |= (platform_info.local_apic_address & APIC_XAPIC_BASE_MASK) |
                 APIC_BASE_ENABLE;
         write_msr(IA32_APIC_BASE_MSR, base);
     }

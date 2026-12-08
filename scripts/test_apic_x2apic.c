@@ -32,6 +32,7 @@ int main(void)
     /* xAPIC's architectural base field is 36-bit, not limited to 4 GiB. */
     assert(apic_xapic_mmio_base_valid(0xFEE00000ULL));
     assert(apic_xapic_mmio_base_valid(0x1FEE00000ULL));
+    assert((0x1FEE00000ULL & APIC_XAPIC_BASE_MASK) == 0x1FEE00000ULL);
     assert(apic_xapic_mmio_base_valid(APIC_XAPIC_BASE_MASK));
     assert(!apic_xapic_mmio_base_valid(0U));
     assert(!apic_xapic_mmio_base_valid(0xFEE00001ULL));

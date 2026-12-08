@@ -38,8 +38,10 @@ int main(void)
     uint8_t* rsdp=mem, *rsdt=(uint8_t*)0x101000U;
     uint8_t* fadt=(uint8_t*)0x102000U, *dsdt=(uint8_t*)0x103000U;
     uint8_t* ssdt=(uint8_t*)0x104000U;
-    table(rsdt,"RSDT",44U); *(uint32_t*)(rsdt+36U)=0x102000U;
-    *(uint32_t*)(rsdt+40U)=0x104000U; checksum(rsdt,44U,9U);
+    uint8_t* madt=(uint8_t*)0x105000U;
+    table(rsdt,"RSDT",48U); *(uint32_t*)(rsdt+36U)=0x102000U;
+    *(uint32_t*)(rsdt+40U)=0x104000U;
+    *(uint32_t*)(rsdt+44U)=0x105000U; checksum(rsdt,48U,9U);
     table(fadt,"FACP",148U); fadt[8U]=6U; *(uint32_t*)(fadt+40U)=0x103000U;
     *(uint16_t*)(fadt+46U)=9U; *(uint64_t*)(fadt+140U)=0x103000U;
     checksum(fadt,148U,9U);
@@ -54,6 +56,27 @@ int main(void)
     assert(info.sci_interrupt==9U && info.fadt_revision==6U);
     assert(info.ssdt_count==1U && info.ssdt_total==1U);
     assert(info.ssdt_addresses[0]==0x104000U && info.ssdt_lengths[0]==40U);
+
+    /*
+     * A valid MADT may relocate the local APIC with its 64-bit type-5
+     * address-override record. Keep the table itself below 3 GiB while
+     * exercising a controller MMIO base above 4 GiB.
+     */
+    table(madt,"APIC",76U);
+    *(uint32_t*)(madt+36U)=0xFEE00000U;
+    madt[44U]=0U; madt[45U]=8U; madt[46U]=0U; madt[47U]=0U;
+    *(uint32_t*)(madt+48U)=1U;
+    madt[52U]=1U; madt[53U]=12U; madt[54U]=1U;
+    *(uint32_t*)(madt+56U)=0xFEC00000U;
+    *(uint32_t*)(madt+60U)=0U;
+    madt[64U]=5U; madt[65U]=12U;
+    *(uint64_t*)(madt+68U)=0x1FEE00000ULL;
+    checksum(madt,76U,9U);
+    acpi_platform_info_t platform;
+    assert(acpi_discover_platform(&platform));
+    assert(platform.local_apic_address==0x1FEE00000ULL);
+    assert(platform.io_apic_address==0xFEC00000U);
+    assert(platform.cpu_count==1U);
 
     /* An invalid extended pointer must fall back to the legacy DSDT. */
     *(uint64_t*)(fadt+140U)=0x105000U; checksum(fadt,148U,9U);

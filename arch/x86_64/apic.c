@@ -274,7 +274,7 @@ static int apic_initialize_ioapic_mode(void)
          * enable write. Only reprogram IA32_APIC_BASE when the APIC is disabled
          * or its physical base differs from the MADT address.
          */
-        const uint64_t address_mask = 0x0000000FFFFFF000ULL;
+        const uint64_t address_mask = APIC_XAPIC_BASE_MASK;
         uint64_t requested_base =
             (base & ~address_mask) |
             (platform_info.local_apic_address & address_mask);
@@ -608,7 +608,7 @@ int apic_initialize_cpu(uint32_t expected_apic_id)
             base &= ~APIC_BASE_ENABLE;
             write_msr(IA32_APIC_BASE_MSR, base);
         }
-        base &= ~0x0000000FFFFFF000ULL;
+        base &= ~APIC_XAPIC_BASE_MASK;
         base |= (platform_info.local_apic_address & 0x0000000FFFFF000ULL) |
                 APIC_BASE_ENABLE;
         write_msr(IA32_APIC_BASE_MSR, base);

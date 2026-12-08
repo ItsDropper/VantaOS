@@ -116,20 +116,10 @@ int vanta_boot_info_from_multiboot(
         if (entry->len > UINT64_MAX - entry->addr)
             return 0;
 
-        if (out_info->memory_region_count <
-            VANTA_BOOT_INFO_MAX_MEMORY_REGIONS)
-        {
-            vanta_memory_region_t* region =
-                &out_info->memory_regions[out_info->memory_region_count++];
-            region->base = entry->addr;
-            region->length = entry->len;
-            region->type = normalize_memory_type(entry->type);
-            region->reserved = 0;
-        }
-        else
-        {
+        if (!vanta_boot_info_append_memory_region(
+                out_info, entry->addr, entry->len,
+                normalize_memory_type(entry->type)))
             out_info->flags |= VANTA_BOOT_FLAG_MEMORY_MAP_TRUNCATED;
-        }
 
         cursor += sizeof(uint32_t) + (uint64_t)payload_size;
     }

@@ -768,8 +768,9 @@ paging_address_space_t* paging_create_address_space(void)
         for (uint32_t entry = 0; entry < PAGING_TABLE_ENTRIES; entry++)
             pml4[entry] = 0;
 
-        /* Share kernel identity/high mappings; user mappings occupy slot 1. */
+        /* Kernel mappings must survive while a syscall runs under this CR3. */
         pml4[0] = kernel_pml4[0];
+        pml4[256] = kernel_pml4[256];
         address_spaces[i].active_cpu_mask = 0;
         address_spaces[i].pending_shootdowns = 0;
         vm_space_init(&address_spaces[i].vm);

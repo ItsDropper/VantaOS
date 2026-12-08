@@ -53,6 +53,7 @@ assert "PAGE_LARGE" in paging and "kernel_pml4[256]" in paging
 assert "paging_direct_map_covers_range" in paging
 assert "paging_physical_to_virtual" in paging
 assert "paging_virtual_to_physical" in paging
+assert "pml4[256] = kernel_pml4[256]" in paging
 assert "paging_initialize(boot_info)" in read("kernel/init.c")
 assert read("kernel/init.c").index("paging_initialize(boot_info)") < read("kernel/init.c").index("pmm_initialize(boot_info)")
 

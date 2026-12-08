@@ -230,7 +230,7 @@ static int apic_initialize_ioapic_mode(void)
      * accept the full 36-bit IA32_APIC_BASE range instead of imposing a
      * 4 GiB ceiling; paging_map_mmio_page validates the CPU physical limit.
      */
-    if (!x2apic_mode &&
+    if (!x2apic_mode && !topology_needs_x2apic &&
         !apic_xapic_mmio_base_valid(platform_info.local_apic_address))
     {
         serial_write("VANTAOS_APIC_XAPIC_BASE_INVALID\n");

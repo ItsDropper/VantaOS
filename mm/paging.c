@@ -28,6 +28,9 @@ static uint64_t high_pd[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
 /* Identity windows for firmware tables between 1 GiB and 3 GiB (PDPT 1 and 2). */
 static uint64_t firmware_pd[2][PAGING_TABLE_ENTRIES]
     __attribute__((aligned(4096)));
+/* Alias window at VA 4-5 GiB for physical firmware tables at PA 3-4 GiB. */
+static uint64_t firmware_high_pd[PAGING_TABLE_ENTRIES]
+    __attribute__((aligned(4096)));
 static uint64_t heap_pt[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
 /* Sixteen 4 KiB page tables cover separate 16 MiB scanout/backbuffer areas. */
 #define GRAPHICS_PT_COUNT (PAGING_GRAPHICS_SIZE / PAGE_2M)
@@ -239,6 +242,7 @@ void paging_initialize(void)
         high_pd[i] = 0;
         firmware_pd[0][i] = 0;
         firmware_pd[1][i] = 0;
+        firmware_high_pd[i] = 0;
         heap_pt[i] = 0;
         for (uint32_t t = 0; t < GRAPHICS_PT_COUNT; t++)
             graphics_pt[t][i] = 0;
@@ -401,28 +405,34 @@ int paging_map_mmio_page(uintptr_t virtual_address, uintptr_t physical_address)
 }
 
 /*
- * Real UEFI firmware places ACPI and SMBIOS tables wherever its allocator
- * chooses, commonly between 1 GiB and 3 GiB on machines with several GiB of
- * RAM. The permanent identity map only covers the first GiB, so table readers
- * ask for the specific 2 MiB windows they need. Mappings are uncached, read
- * and write capable, identity (VA == PA), and live in PDPT slots 1 and 2,
- * which the shared kernel PML4 entry makes visible in every address space.
- * Addresses at or above 3 GiB are refused: that range holds the heap,
- * framebuffer and device windows.
+ * Firmware tables commonly occupy 1-3 GiB, so those pages are mapped
+ * identity at their physical address. The 3-4 GiB physical range overlaps
+ * VantaOS's heap and device windows; map that range through a separate,
+ * shared 4-5 GiB virtual alias instead of clobbering live kernel mappings.
+ *
+ * Both windows use uncached 2 MiB pages and are visible in every address
+ * space through the shared kernel PML4. A single firmware table must fit
+ * wholly within one mapping window.
  */
 int paging_map_firmware_range(uint64_t physical_address, uint64_t length)
 {
     const uint64_t one_gib = 0x40000000ULL;
-    const uint64_t window_end = 0xC0000000ULL;
+    const uint64_t three_gib = 0xC0000000ULL;
+    const uint64_t four_gib = 0x100000000ULL;
 
     if (length == 0U || physical_address == 0U ||
-        physical_address >= window_end ||
-        length > window_end - physical_address)
+        length > UINT64_MAX - physical_address)
         return 0;
     uint64_t end = physical_address + length;
     if (end <= one_gib)
         return 1; /* Already covered by the permanent identity map. */
     if (end > paging_physical_address_limit())
+        return 0;
+
+    int alias_window = physical_address >= three_gib;
+    if ((!alias_window &&
+         (physical_address >= three_gib || end > three_gib)) ||
+        (alias_window && end > four_gib))
         return 0;
 
     uint64_t chunk = physical_address < one_gib ? one_gib :
@@ -434,21 +444,59 @@ int paging_map_firmware_range(uint64_t physical_address, uint64_t length)
         paging_lock_release(saved_flags);
         return 0;
     }
-    uint64_t nx = __atomic_load_n(&nx_enabled, __ATOMIC_ACQUIRE) ? PAGE_NX : 0U;
-    for (; chunk < limit; chunk += PAGE_2M)
+
+    uint64_t nx = __atomic_load_n(&nx_enabled, __ATOMIC_ACQUIRE) ?
+                  PAGE_NX : 0U;
+    if (alias_window)
     {
-        uint32_t gib = (uint32_t)(chunk >> 30); /* 1 or 2 */
-        uint32_t index = (uint32_t)((chunk >> 21) & 0x1FFU);
-        uint64_t* pd = firmware_pd[gib - 1U];
-        if ((kernel_pdpt[gib] & PAGE_PRESENT) == 0U)
-            kernel_pdpt[gib] = (uint64_t)(uintptr_t)pd |
-                               PAGE_PRESENT | PAGE_WRITE;
-        if ((pd[index] & PAGE_PRESENT) == 0U)
-            pd[index] = chunk | PAGE_PRESENT | PAGE_WRITE |
-                        0x080U /* PS */ | 0x018U /* PWT + PCD */ | nx;
+        if ((kernel_pdpt[4] & PAGE_PRESENT) == 0U)
+            kernel_pdpt[4] = (uint64_t)(uintptr_t)firmware_high_pd |
+                             PAGE_PRESENT | PAGE_WRITE;
+        for (; chunk < limit; chunk += PAGE_2M)
+        {
+            uint32_t index = (uint32_t)((chunk - three_gib) >> 21U);
+            uint64_t entry = chunk | PAGE_PRESENT | PAGE_WRITE |
+                             0x080U /* PS */ | 0x018U /* PWT + PCD */ | nx;
+            if ((firmware_high_pd[index] & PAGE_PRESENT) == 0U)
+                firmware_high_pd[index] = entry;
+            uintptr_t alias = (uintptr_t)(0x100000000ULL +
+                                           chunk - three_gib);
+            __asm__ volatile ("invlpg (%0)" : : "r"(alias) : "memory");
+        }
+    }
+    else
+    {
+        for (; chunk < limit; chunk += PAGE_2M)
+        {
+            uint32_t gib = (uint32_t)(chunk >> 30U); /* 1 or 2 */
+            uint32_t index = (uint32_t)((chunk >> 21U) & 0x1FFU);
+            uint64_t* pd = firmware_pd[gib - 1U];
+            if ((kernel_pdpt[gib] & PAGE_PRESENT) == 0U)
+                kernel_pdpt[gib] = (uint64_t)(uintptr_t)pd |
+                                   PAGE_PRESENT | PAGE_WRITE;
+            if ((pd[index] & PAGE_PRESENT) == 0U)
+                pd[index] = chunk | PAGE_PRESENT | PAGE_WRITE |
+                            0x080U /* PS */ | 0x018U /* PWT + PCD */ | nx;
+            __asm__ volatile ("invlpg (%0)" : : "r"((uintptr_t)chunk) :
+                              "memory");
+        }
     }
     paging_lock_release(saved_flags);
     return 1;
+}
+
+uintptr_t paging_firmware_virtual_address(uint64_t physical_address,
+                                          uint64_t length)
+{
+    const uint64_t three_gib = 0xC0000000ULL;
+    const uint64_t four_gib = 0x100000000ULL;
+    if (!paging_map_firmware_range(physical_address, length))
+        return 0U;
+    if (physical_address < three_gib)
+        return (uintptr_t)physical_address;
+    if (physical_address < four_gib)
+        return (uintptr_t)(four_gib + physical_address - three_gib);
+    return 0U;
 }
 
 void paging_unmap_page(uintptr_t virtual_address)

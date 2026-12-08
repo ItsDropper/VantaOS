@@ -34,6 +34,9 @@ assert "paging_firmware_virtual_address" in acpi
 assert "firmware_high_pd" in paging
 assert "0x100000000ULL" in paging
 assert "int paging_map_firmware_range" in paging
+assert "kernel_pdpt[4]" in paging
+assert "firmware_high_pd[index] = entry" in paging
+assert "paging_tlb_shootdown(&kernel_address_space, virtual_chunk)" in paging
 
 # UEFI memory descriptors are versioned, aligned records; reject malformed
 # strides/maps instead of walking firmware-provided memory with a bad stride.

@@ -12,9 +12,18 @@ static int firmware_window_enabled = 1;
 static unsigned firmware_window_requests;
 int paging_map_firmware_range(uint64_t address, uint64_t length)
 {
-    if (length == 0U || address + length <= 0x40000000ULL) return 1;
+    if (length == 0U || length > UINT64_MAX - address) return 0;
+    if (address + length <= 0x40000000ULL) return 1;
     ++firmware_window_requests;
     return firmware_window_enabled;
+}
+uintptr_t paging_firmware_virtual_address(uint64_t address, uint64_t length)
+{
+    if (!paging_map_firmware_range(address, length)) return 0U;
+    if (address >= 0xC0000000ULL && address < 0x100000000ULL)
+        return (uintptr_t)(0x100000000ULL + address - 0xC0000000ULL);
+    if (address >= 0x100000000ULL) return 0U;
+    return (uintptr_t)address;
 }
 void serial_write(const char* s) { (void)s; }
 void serial_write_bytes(const char* s, size_t n) { (void)s; (void)n; }
@@ -106,10 +115,44 @@ int main(void)
     assert(acpi_discover_tables(&info));
     assert(info.dsdt_address==0x70003000U && info.sci_interrupt==9U);
     assert(firmware_window_requests > 0U);
-    /* If the window cannot be mapped, discovery fails closed. */
+
+    /*
+     * ACPI roots and child tables may be allocated in the 3-4 GiB physical
+     * range. The kernel exposes that range at the 4-5 GiB virtual alias so
+     * it cannot overwrite the heap or MMIO windows.
+     */
+    uint8_t* high_alias = mmap((void*)0x110000000ULL, 0x10000U,
+        PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS |
+        MAP_FIXED_NOREPLACE, -1, 0);
+    if (high_alias == MAP_FAILED) { perror("ACPI 3-4 GiB alias mmap"); return 1; }
+    memset(high_alias, 0, 0x10000U);
+    uint8_t* alias_rsdt = high_alias + 0x1000U;
+    uint8_t* alias_fadt = high_alias + 0x2000U;
+    uint8_t* alias_dsdt = high_alias + 0x3000U;
+    table(alias_rsdt, "RSDT", 40U);
+    *(uint32_t*)(alias_rsdt + 36U) = 0xD0002000U;
+    checksum(alias_rsdt, 40U, 9U);
+    table(alias_fadt, "FACP", 148U);
+    alias_fadt[8U] = 6U;
+    *(uint32_t*)(alias_fadt + 40U) = 0xD0003000U;
+    *(uint16_t*)(alias_fadt + 46U) = 9U;
+    checksum(alias_fadt, 148U, 9U);
+    table(alias_dsdt, "DSDT", 40U);
+    checksum(alias_dsdt, 40U, 9U);
+    *(uint32_t*)(rsdp + 16U) = 0xD0001000U;
+    checksum(rsdp, 20U, 8U);
+    firmware_window_requests = 0U;
+    assert(acpi_discover_tables(&info));
+    assert(info.dsdt_address == 0xD0003000U && info.sci_interrupt == 9U);
+    assert(firmware_window_requests > 0U);
+
+    /* If the alias cannot be mapped, discovery fails closed. */
     firmware_window_enabled = 0;
     assert(!acpi_discover_tables(&info));
     firmware_window_enabled = 1;
+    *(uint32_t*)(rsdp + 16U) = 0x70001000U;
+    checksum(rsdp, 20U, 8U);
+    assert(munmap(high_alias,0x10000U)==0);
     assert(munmap(high,0x10000U)==0);
     assert(munmap(mem,0x80000U)==0);
     puts("ACPI table discovery tests passed");

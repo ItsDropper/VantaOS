@@ -168,11 +168,14 @@ int process_create_user_with_regions(const char* name, uint32_t parent_pid,
         return -1;
 
     paging_address_space_t* space = paging_create_address_space();
-    void* code_frame = pmm_alloc_block();
-    void* stack_frame = pmm_alloc_block();
+    void* code_frame = pmm_alloc_block_any();
+    void* stack_frame = pmm_alloc_block_any();
+    uint64_t code_physical = code_frame ? paging_virtual_to_physical(
+        (uintptr_t)code_frame, PAGE_SIZE) : UINT64_MAX;
+    uint64_t stack_physical = stack_frame ? paging_virtual_to_physical(
+        (uintptr_t)stack_frame, PAGE_SIZE) : UINT64_MAX;
     if (!space || !code_frame || !stack_frame ||
-        (uintptr_t)code_frame >= IDENTITY_MAP_LIMIT ||
-        (uintptr_t)stack_frame >= IDENTITY_MAP_LIMIT)
+        code_physical == UINT64_MAX || stack_physical == UINT64_MAX)
     {
         process_release_unpublished_user_image(space, code_frame, stack_frame);
         return -1;
@@ -207,9 +210,9 @@ int process_create_user_with_regions(const char* name, uint32_t parent_pid,
     }
 
     if (!paging_map_user_page_ex(space, USER_CODE_ADDRESS,
-                                 (uintptr_t)code_frame, 0, 1) ||
+                                 (uintptr_t)code_physical, 0, 1) ||
         !paging_map_user_page_ex(space, USER_STACK_ADDRESS,
-                                 (uintptr_t)stack_frame, 1, 0))
+                                 (uintptr_t)stack_physical, 1, 0))
     {
         process_release_unpublished_user_image(space, code_frame, stack_frame);
         return -1;

@@ -163,10 +163,16 @@ static int graphics_ensure_backbuffer(uint32_t required_pages)
     uint32_t original_count = graphics_backbuffer_page_count;
     for (uint32_t i = original_count; i < required_pages; i++)
     {
-        void* block = pmm_alloc_block();
+        void* block = pmm_alloc_block_any();
         if (!block)
             goto rollback;
-        uintptr_t physical = (uintptr_t)block;
+        uint64_t physical = paging_virtual_to_physical(
+            (uintptr_t)block, PAGE_SIZE);
+        if (physical == UINT64_MAX)
+        {
+            pmm_free_block(block);
+            goto rollback;
+        }
         uintptr_t virtual_address = GRAPHICS_BACKBUFFER_BASE +
                                     (uintptr_t)i * PAGE_SIZE;
         if (!paging_map_page(virtual_address, physical))
@@ -185,7 +191,8 @@ rollback:
         uint32_t i = --graphics_backbuffer_page_count;
         paging_unmap_page(GRAPHICS_BACKBUFFER_BASE +
                           (uintptr_t)i * PAGE_SIZE);
-        pmm_free_block((void*)graphics_backbuffer_pages[i]);
+        pmm_free_block((void*)paging_physical_to_virtual(
+            graphics_backbuffer_pages[i], PAGE_SIZE));
         graphics_backbuffer_pages[i] = 0U;
     }
     return 0;

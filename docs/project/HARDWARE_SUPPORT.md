@@ -4,7 +4,7 @@ VantaOS is an experimental x86-64 OS. Source code for a driver is not proof that
 
 ## Current verification
 
-The kernel now builds a sparse 64 GiB-capable direct-map page-table layout for complete 2 MiB chunks explicitly marked usable or bootloader-reclaimable by the boot memory map. The first 1 GiB remains identity mapped. This is mapping infrastructure only: the PMM allocator is still capped at 4 GiB and existing frame consumers have not yet migrated to direct-map virtual pointers. No claim of usable RAM above 4 GiB is made yet.
+The kernel now builds a sparse 64 GiB-capable direct-map page-table layout for complete 2 MiB chunks explicitly marked usable or bootloader-reclaimable by the boot memory map. The first 1 GiB remains identity mapped. This is mapping infrastructure only: The PMM now tracks up to 64 GiB and releases high frames only from fully direct-mapped 2 MiB RAM chunks. The general allocator returns direct-map pointers for those frames; heap growth, user-process images, graphics backbuffers and DMA translate those pointers to physical addresses before programming page tables or devices. The legacy `pmm_alloc_block()` remains restricted to the first 1 GiB for unmigrated identity-pointer callers. High-memory behavior is covered by a host direct-map fixture and the OVMF high-RAM boot matrix; physical hardware remains untested.
 
 
 | Area | Current evidence | Status |

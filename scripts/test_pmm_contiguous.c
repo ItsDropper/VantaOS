@@ -11,6 +11,36 @@
 #include <stdint.h>
 #include <string.h>
 
+#define HIGH_TEST_BASE 0x40000000ULL
+static unsigned char high_test_ram[0x400000];
+
+uint64_t paging_physical_address_limit(void) { return PMM_MAX_PHYSICAL_ADDRESS; }
+int paging_direct_map_covers_range(uint64_t physical, uint64_t length)
+{
+    if (length == 0U || length > UINT64_MAX - physical) return 0;
+    uint64_t end = physical + length;
+    return end <= HIGH_TEST_BASE ||
+           (physical >= HIGH_TEST_BASE &&
+            end <= HIGH_TEST_BASE + sizeof(high_test_ram));
+}
+uintptr_t paging_physical_to_virtual(uint64_t physical, uint64_t length)
+{
+    if (physical < HIGH_TEST_BASE && length <= HIGH_TEST_BASE - physical)
+        return (uintptr_t)physical;
+    if (!paging_direct_map_covers_range(physical, length)) return 0U;
+    return (uintptr_t)(high_test_ram + (size_t)(physical - HIGH_TEST_BASE));
+}
+uint64_t paging_virtual_to_physical(uintptr_t virtual_address, uint64_t length)
+{
+    uintptr_t base = (uintptr_t)high_test_ram;
+    if (virtual_address < HIGH_TEST_BASE && length <= HIGH_TEST_BASE - virtual_address)
+        return (uint64_t)virtual_address;
+    if (virtual_address >= base && length <= sizeof(high_test_ram) &&
+        virtual_address - base <= sizeof(high_test_ram) - length)
+        return HIGH_TEST_BASE + (uint64_t)(virtual_address - base);
+    return UINT64_MAX;
+}
+
 /* PMM is tested in isolation; tracing is a no-op in this host harness. */
 void ktrace_emit(uint32_t type, uint32_t cpu_id, uint64_t arg0, uint64_t arg1)
 {
@@ -130,5 +160,50 @@ int main(void)
     assert(!pmm_alloc_contiguous_blocks_below(3U, 0x104000ULL, &run));
     assert(run == 0);
     assert(pmm_get_free_blocks() == free_before);
+
+    /* A high usable region is released only because its direct map is present. */
+    memset(&info, 0, sizeof(info));
+    info.magic = VANTA_BOOT_INFO_MAGIC;
+    info.struct_size = sizeof(info);
+    info.version = VANTA_BOOT_INFO_VERSION;
+    info.source = VANTA_BOOT_SOURCE_MULTIBOOT1;
+    info.flags = VANTA_BOOT_FLAG_MEMORY_MAP_VALID;
+    info.memory_region_count = 2U;
+    info.kernel_image_start = 0x100000ULL;
+    info.kernel_image_end = 0x101000ULL;
+    info.memory_regions[0] = (vanta_memory_region_t){
+        .base = HIGH_TEST_BASE,
+        .length = sizeof(high_test_ram),
+        .type = VANTA_MEMORY_USABLE
+    };
+    info.memory_regions[1] = (vanta_memory_region_t){
+        .base = HIGH_TEST_BASE + PAGE_SIZE,
+        .length = PAGE_SIZE,
+        .type = VANTA_MEMORY_RESERVED
+    };
+    pmm_initialize(&info);
+    assert(pmm_is_initialized());
+    assert(pmm_get_free_blocks() == 1023U);
+
+    void* high = pmm_alloc_block_any();
+    assert(high == high_test_ram);
+    assert(paging_virtual_to_physical((uintptr_t)high, PAGE_SIZE) ==
+           HIGH_TEST_BASE);
+    memset(high, 0xA5, PAGE_SIZE);
+    assert(high_test_ram[0] == 0xA5U);
+    pmm_free_block(high);
+    assert(pmm_get_free_blocks() == 1023U);
+
+    void* high_run = 0;
+    assert(pmm_alloc_contiguous_blocks_below(
+        2U, HIGH_TEST_BASE + sizeof(high_test_ram), &high_run));
+    uint64_t high_run_physical = paging_virtual_to_physical(
+        (uintptr_t)high_run, 2U * PAGE_SIZE);
+    assert(high_run_physical == HIGH_TEST_BASE + 2U * PAGE_SIZE);
+    memset(high_run, 0x5A, 2U * PAGE_SIZE);
+    assert(high_test_ram[2U * PAGE_SIZE] == 0x5AU);
+    pmm_free_block(high_run);
+    pmm_free_block((void*)((uintptr_t)high_run + PAGE_SIZE));
+    assert(pmm_get_free_blocks() == 1023U);
     return 0;
 }

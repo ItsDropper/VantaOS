@@ -5,11 +5,14 @@
  * See the LICENSE file in the project root for the full license text.
  */
 #include "dma.h"
+#include "paging.h"
 
 #include <assert.h>
 #include <stdint.h>
 
 /* Allocation paths are not exercised by this pure validation contract test. */
+uint64_t paging_virtual_to_physical(uintptr_t address, uint64_t length)
+{ (void)length; return (uint64_t)address; }
 int pmm_is_initialized(void) { return 0; }
 void* pmm_alloc_block(void) { return 0; }
 void* pmm_alloc_block_below(uint64_t limit) { (void)limit; return 0; }

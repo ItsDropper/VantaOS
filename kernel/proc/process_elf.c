@@ -130,11 +130,12 @@ static int allocate_and_map_page(paging_address_space_t* space,
         find_page(pages, *page_count, virtual_address))
         return 0;
 
-    void* frame = pmm_alloc_block();
+    void* frame = pmm_alloc_block_any();
     if (!frame)
         return 0;
-    if (((uintptr_t)frame & (PAGE_SIZE - 1U)) != 0U ||
-        (uintptr_t)frame >= IDENTITY_MAP_LIMIT)
+    uint64_t physical_frame = paging_virtual_to_physical(
+        (uintptr_t)frame, PAGE_SIZE);
+    if (physical_frame == UINT64_MAX)
     {
         pmm_free_block(frame);
         return 0;
@@ -144,7 +145,8 @@ static int allocate_and_map_page(paging_address_space_t* space,
     for (size_t i = 0; i < PAGE_SIZE; i++)
         bytes[i] = 0U;
 
-    if (!paging_map_user_page_ex(space, virtual_address, (uintptr_t)frame,
+    if (!paging_map_user_page_ex(space, virtual_address,
+                                 (uintptr_t)physical_frame,
                                  writable, executable))
     {
         pmm_free_block(frame);

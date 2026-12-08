@@ -13,12 +13,19 @@
 #include <stdint.h>
 
 #define PAGE_SIZE 4096U
-#define PMM_MAX_PHYSICAL_ADDRESS 0x100000000ULL
-#define PMM_MAX_BLOCKS 1048576U
+#define PMM_MAX_PHYSICAL_ADDRESS 0x1000000000ULL
+#define PMM_IDENTITY_MAP_LIMIT 0x40000000ULL
+#define PMM_MAX_BLOCKS 16777216U
 #define PMM_BITMAP_WORDS (PMM_MAX_BLOCKS / 32U)
 
 void pmm_initialize(const vanta_boot_info_t* boot_info);
+/* Legacy allocation returns an identity-mapped frame below 1 GiB. */
 void* pmm_alloc_block(void);
+/* General allocation may return a direct-map virtual pointer for high RAM. */
+void* pmm_alloc_block_any(void);
+/* Allocate a frame in [min_address, max_address_exclusive). */
+void* pmm_alloc_block_in_range(uint64_t min_address,
+                               uint64_t max_address_exclusive);
 /* Allocate one complete frame below an exclusive physical-address limit. */
 void* pmm_alloc_block_below(uint64_t max_address_exclusive);
 /* Atomically reserve a physically contiguous run of page frames. */

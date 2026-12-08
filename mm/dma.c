@@ -7,17 +7,18 @@
 
 #include "dma.h"
 #include "pmm.h"
+#include "paging.h"
 
 #include <string.h>
 
 #define DMA_PAGE_SIZE 4096U
-#define DMA_PHYSICAL_LIMIT 0x100000000ULL
+#define DMA_PHYSICAL_LIMIT PMM_MAX_PHYSICAL_ADDRESS
 
 static uint64_t dma_limit_exclusive(const dma_device_t* device)
 {
     uint64_t mask = device ? device->dma_mask : DMA_DEFAULT_MASK;
 
-    /* PMM currently manages only the first 4 GiB of physical address space. */
+    /* The PMM direct map exposes RAM frames up to its CPU-safe ceiling. */
     if (mask >= DMA_PHYSICAL_LIMIT - 1U)
         return DMA_PHYSICAL_LIMIT;
     if (mask < DMA_PAGE_SIZE - 1U)
@@ -31,7 +32,8 @@ static int dma_page_is_well_formed(const dma_page_t* page)
            page->size == DMA_PAGE_SIZE &&
            (page->physical_address & (DMA_PAGE_SIZE - 1U)) == 0U &&
            ((uintptr_t)page->virtual_address & (DMA_PAGE_SIZE - 1U)) == 0U &&
-           (uint64_t)(uintptr_t)page->virtual_address == page->physical_address;
+           paging_virtual_to_physical((uintptr_t)page->virtual_address,
+                                      DMA_PAGE_SIZE) == page->physical_address;
 }
 
 int dma_page_is_valid_for_device(const dma_device_t* device,
@@ -74,7 +76,12 @@ int dma_alloc_page_for_device(const dma_device_t* device, dma_page_t* page)
     if (!memory)
         return 0;
 
-    physical = (uint64_t)(uintptr_t)memory;
+    physical = paging_virtual_to_physical((uintptr_t)memory, DMA_PAGE_SIZE);
+    if (physical == UINT64_MAX)
+    {
+        pmm_free_block(memory);
+        return 0;
+    }
     page->virtual_address = memory;
     page->physical_address = physical;
     page->size = DMA_PAGE_SIZE;
@@ -124,19 +131,27 @@ int dma_alloc_contiguous_for_device(const dma_device_t* device,
         !base_address)
         return 0;
 
-    base_physical = (uint64_t)(uintptr_t)base_address;
+    base_physical = paging_virtual_to_physical(
+        (uintptr_t)base_address, (uint64_t)count * DMA_PAGE_SIZE);
+    if (base_physical == UINT64_MAX)
+    {
+        for (size_t i = 0U; i < count; ++i)
+            pmm_free_block((void*)((uintptr_t)base_address +
+                                   i * DMA_PAGE_SIZE));
+        return 0;
+    }
     for (size_t i = 0U; i < count; ++i)
     {
         uint64_t physical = base_physical + (uint64_t)i * DMA_PAGE_SIZE;
-        pages[i].virtual_address = (void*)(uintptr_t)physical;
+        pages[i].virtual_address = (void*)((uintptr_t)base_address +
+                                           i * DMA_PAGE_SIZE);
         pages[i].physical_address = physical;
         pages[i].size = DMA_PAGE_SIZE;
         if (!dma_page_is_valid_for_device(device, &pages[i]))
         {
             for (size_t j = 0U; j < count; ++j)
             {
-                pmm_free_block((void*)(uintptr_t)(
-                    base_physical + (uint64_t)j * DMA_PAGE_SIZE));
+                pmm_free_block(pages[j].virtual_address);
                 pages[j].virtual_address = NULL;
                 pages[j].physical_address = 0U;
                 pages[j].size = 0U;

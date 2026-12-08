@@ -8,14 +8,14 @@
 #include "pmm.h"
 #include "ktrace.h"
 #include "spinlock.h"
+#include "paging.h"
 
 #include <stdint.h>
 #include <stddef.h>
 
 /*
- * 4 GiB / 4 KiB = 1,048,576 physical frames. One bit per frame uses 128 KiB.
- * The bitmaps live in BSS and are therefore covered by the kernel image range
- * reserved below.
+ * 64 GiB / 4 KiB = 16,777,216 physical frames. Each bitmap uses 2 MiB.
+ * The bitmaps live in BSS and are covered by the reserved kernel image range.
  */
 static uint32_t pmm_bitmap[PMM_BITMAP_WORDS]
     __attribute__((aligned(4096)));
@@ -88,26 +88,12 @@ static void pmm_reserve_range(uint64_t start, uint64_t end_address)
     }
 }
 
-static void pmm_make_usable_range(uint64_t start, uint64_t end_address)
+static void pmm_release_frame_range(uint32_t first, uint32_t last)
 {
-    if (!initialized ||
-        start >= PMM_MAX_PHYSICAL_ADDRESS ||
-        end_address <= start)
-        return;
-
-    if (end_address > PMM_MAX_PHYSICAL_ADDRESS)
-        end_address = PMM_MAX_PHYSICAL_ADDRESS;
-
-    /* Only fully covered pages are released to the allocator. */
-    uint32_t first =
-        (uint32_t)((start + PAGE_SIZE - 1U) / PAGE_SIZE);
-    uint32_t last = (uint32_t)(end_address / PAGE_SIZE);
-
     if (first > total_blocks)
         first = total_blocks;
     if (last > total_blocks)
         last = total_blocks;
-
     for (uint32_t block = first; block < last; block++)
     {
         if (bitmap_test(pmm_bitmap, block))
@@ -116,6 +102,41 @@ static void pmm_make_usable_range(uint64_t start, uint64_t end_address)
             bitmap_clear(pmm_reserved_bitmap, block);
             free_blocks++;
         }
+    }
+}
+
+static void pmm_make_usable_range(uint64_t start, uint64_t end_address)
+{
+    if (!initialized || start >= PMM_MAX_PHYSICAL_ADDRESS ||
+        end_address <= start)
+        return;
+    if (end_address > PMM_MAX_PHYSICAL_ADDRESS)
+        end_address = PMM_MAX_PHYSICAL_ADDRESS;
+
+    /* Low RAM keeps 4 KiB identity mappings; high RAM requires a full 2 MiB
+       direct-map chunk so every allocated frame has a valid kernel pointer. */
+    uint64_t low_end = end_address < PMM_IDENTITY_MAP_LIMIT ?
+                       end_address : PMM_IDENTITY_MAP_LIMIT;
+    if (start < low_end)
+    {
+        uint32_t first = (uint32_t)((start + PAGE_SIZE - 1U) / PAGE_SIZE);
+        uint32_t last = (uint32_t)(low_end / PAGE_SIZE);
+        pmm_release_frame_range(first, last);
+    }
+
+    uint64_t high_start = start > PMM_IDENTITY_MAP_LIMIT ?
+                          start : PMM_IDENTITY_MAP_LIMIT;
+    if (high_start > UINT64_MAX - 0x1FFFFFULL)
+        return;
+    high_start = (high_start + 0x1FFFFFULL) & ~0x1FFFFFULL;
+    uint64_t high_end = end_address & ~0x1FFFFFULL;
+    for (uint64_t chunk = high_start; chunk < high_end;
+         chunk += 0x200000ULL)
+    {
+        if (!paging_direct_map_covers_range(chunk, 0x200000ULL))
+            continue;
+        uint32_t first = (uint32_t)(chunk / PAGE_SIZE);
+        pmm_release_frame_range(first, first + 512U);
     }
 }
 
@@ -153,6 +174,9 @@ void pmm_initialize(const vanta_boot_info_t* boot_info)
         boot_info->memory_region_count > 0U;
 
     uint64_t highest_addr = 0;
+    uint64_t physical_limit = paging_physical_address_limit();
+    if (physical_limit == 0U || physical_limit > PMM_MAX_PHYSICAL_ADDRESS)
+        physical_limit = PMM_MAX_PHYSICAL_ADDRESS;
 
     if (use_memory_map)
     {
@@ -167,11 +191,11 @@ void pmm_initialize(const vanta_boot_info_t* boot_info)
 
             if (is_releasable_type(region->type) &&
                 region_end > region->base &&
-                region->base < PMM_MAX_PHYSICAL_ADDRESS)
+                region->base < physical_limit)
             {
                 uint64_t top = region_end;
-                if (top > PMM_MAX_PHYSICAL_ADDRESS)
-                    top = PMM_MAX_PHYSICAL_ADDRESS;
+                if (top > physical_limit)
+                    top = physical_limit;
                 if (top > highest_addr)
                     highest_addr = top;
             }
@@ -183,16 +207,19 @@ void pmm_initialize(const vanta_boot_info_t* boot_info)
         /* Compatibility fallback for old Multiboot handoffs without a map. */
         highest_addr = 0x100000ULL +
             ((uint64_t)boot_info->legacy_mem_upper_kib * 1024ULL);
-        if (highest_addr > PMM_MAX_PHYSICAL_ADDRESS)
-            highest_addr = PMM_MAX_PHYSICAL_ADDRESS;
+        /* Without a normalized map there is no proof of high RAM mappings. */
+        if (highest_addr > PMM_IDENTITY_MAP_LIMIT)
+            highest_addr = PMM_IDENTITY_MAP_LIMIT;
+        if (highest_addr > physical_limit)
+            highest_addr = physical_limit;
     }
     else
     {
         return;
     }
 
-    if (highest_addr > PMM_MAX_PHYSICAL_ADDRESS)
-        highest_addr = PMM_MAX_PHYSICAL_ADDRESS;
+    if (highest_addr > physical_limit)
+        highest_addr = physical_limit;
 
     total_blocks =
         (uint32_t)((highest_addr + PAGE_SIZE - 1U) / PAGE_SIZE);
@@ -345,18 +372,25 @@ static int pmm_find_free_block_locked(uint32_t start, uint32_t end,
     return 0;
 }
 
-void* pmm_alloc_block_below(uint64_t max_address_exclusive)
+void* pmm_alloc_block_in_range(uint64_t min_address,
+                               uint64_t max_address_exclusive)
 {
     void *result = NULL;
+    uint32_t first_block;
     uint32_t limit_blocks;
-    uint32_t start;
-    uint32_t block;
-    int found = 0;
+    uint32_t search_start;
+    uint32_t block = 0U;
+    uint64_t physical_limit = paging_physical_address_limit();
 
-    if (max_address_exclusive > PMM_MAX_PHYSICAL_ADDRESS)
-        max_address_exclusive = PMM_MAX_PHYSICAL_ADDRESS;
+    if (physical_limit == 0U || physical_limit > PMM_MAX_PHYSICAL_ADDRESS)
+        physical_limit = PMM_MAX_PHYSICAL_ADDRESS;
+    if (max_address_exclusive > physical_limit)
+        max_address_exclusive = physical_limit;
+    if (min_address > UINT64_MAX - (PAGE_SIZE - 1U))
+        return NULL;
+    first_block = (uint32_t)((min_address + PAGE_SIZE - 1U) / PAGE_SIZE);
     limit_blocks = (uint32_t)(max_address_exclusive / PAGE_SIZE);
-    if (limit_blocks == 0U)
+    if (limit_blocks == 0U || first_block >= limit_blocks)
         return NULL;
 
     spinlock_lock(&pmm_lock);
@@ -367,39 +401,69 @@ void* pmm_alloc_block_below(uint64_t max_address_exclusive)
     }
     if (limit_blocks > total_blocks)
         limit_blocks = total_blocks;
-
-    /*
-     * Respect the caller's address ceiling while retaining next-fit behavior.
-     * A page is eligible only when its entire 4 KiB extent fits below the
-     * exclusive limit, not merely when its first byte does.
-     */
-    start = allocation_hint < limit_blocks ? allocation_hint : 0U;
-    found = pmm_find_free_block_locked(start, limit_blocks, &block);
-    if (!found && start != 0U)
-        found = pmm_find_free_block_locked(0U, start, &block);
-
-    if (found)
+    if (first_block >= limit_blocks)
     {
+        spinlock_unlock(&pmm_lock);
+        return NULL;
+    }
+
+    search_start = allocation_hint >= first_block &&
+                   allocation_hint < limit_blocks ?
+                   allocation_hint : first_block;
+    for (;;)
+    {
+        int found = pmm_find_free_block_locked(search_start, limit_blocks, &block);
+        if (!found && search_start > first_block)
+            found = pmm_find_free_block_locked(first_block, search_start, &block);
+        if (!found)
+            break;
+
+        uint64_t physical = (uint64_t)block * PAGE_SIZE;
+        uintptr_t virtual_address = paging_physical_to_virtual(physical, PAGE_SIZE);
+        if (virtual_address != 0U)
+        {
+            bitmap_set(pmm_bitmap, block);
+            if (free_blocks > 0U)
+                free_blocks--;
+            allocation_hint = block + 1U;
+            if (allocation_hint >= total_blocks)
+                allocation_hint = 0U;
+            result = (void*)virtual_address;
+            break;
+        }
+
+        /* A frame without a valid kernel mapping must never be allocated. */
         bitmap_set(pmm_bitmap, block);
+        bitmap_set(pmm_reserved_bitmap, block);
         if (free_blocks > 0U)
             free_blocks--;
-        allocation_hint = block + 1U;
-        if (allocation_hint >= total_blocks)
-            allocation_hint = 0U;
-        result = (void *)(uintptr_t)((uint64_t)block * PAGE_SIZE);
+        search_start = block + 1U;
+        if (search_start >= limit_blocks)
+            search_start = first_block;
     }
 
     uint32_t free_snapshot = free_blocks;
     spinlock_unlock(&pmm_lock);
-    if (!found)
+    if (!result)
         ktrace_emit(KTRACE_EVENT_PMM_ALLOC_FAILURE, KTRACE_CPU_UNKNOWN,
                     limit_blocks, free_snapshot);
     return result;
 }
 
-void* pmm_alloc_block(void)
+void* pmm_alloc_block_below(uint64_t max_address_exclusive)
+{
+    return pmm_alloc_block_in_range(0U, max_address_exclusive);
+}
+
+void* pmm_alloc_block_any(void)
 {
     return pmm_alloc_block_below(PMM_MAX_PHYSICAL_ADDRESS);
+}
+
+void* pmm_alloc_block(void)
+{
+    /* Preserve the legacy identity-pointer contract for unmigrated callers. */
+    return pmm_alloc_block_below(PMM_IDENTITY_MAP_LIMIT);
 }
 
 int pmm_alloc_contiguous_blocks_below(uint32_t count,
@@ -415,8 +479,11 @@ int pmm_alloc_contiguous_blocks_below(uint32_t count,
     *base_address = NULL;
     if (count == 0U)
         return 0;
-    if (max_address_exclusive > PMM_MAX_PHYSICAL_ADDRESS)
-        max_address_exclusive = PMM_MAX_PHYSICAL_ADDRESS;
+    uint64_t physical_limit = paging_physical_address_limit();
+    if (physical_limit == 0U || physical_limit > PMM_MAX_PHYSICAL_ADDRESS)
+        physical_limit = PMM_MAX_PHYSICAL_ADDRESS;
+    if (max_address_exclusive > physical_limit)
+        max_address_exclusive = physical_limit;
     limit_blocks = (uint32_t)(max_address_exclusive / PAGE_SIZE);
     if (limit_blocks < count)
         return 0;
@@ -447,13 +514,19 @@ int pmm_alloc_contiguous_blocks_below(uint32_t count,
             ++run_length;
             if (run_length == count)
             {
-                for (uint32_t i = 0U; i < count; ++i)
-                    bitmap_set(pmm_bitmap, run_start + i);
-                free_blocks -= count;
-                *base_address = (void *)(uintptr_t)(
-                    (uint64_t)run_start * PAGE_SIZE);
-                spinlock_unlock(&pmm_lock);
-                return 1;
+                uint64_t physical = (uint64_t)run_start * PAGE_SIZE;
+                uintptr_t virtual_address = paging_physical_to_virtual(
+                    physical, (uint64_t)count * PAGE_SIZE);
+                if (virtual_address != 0U)
+                {
+                    for (uint32_t i = 0U; i < count; ++i)
+                        bitmap_set(pmm_bitmap, run_start + i);
+                    free_blocks -= count;
+                    *base_address = (void*)virtual_address;
+                    spinlock_unlock(&pmm_lock);
+                    return 1;
+                }
+                run_length = 0U;
             }
         }
         else
@@ -477,9 +550,10 @@ void pmm_free_block(void* ptr)
     if (!ptr)
         return;
 
-    uintptr_t address = (uintptr_t)ptr;
-    if ((address % PAGE_SIZE) != 0 ||
-        address >= PMM_MAX_PHYSICAL_ADDRESS)
+    uint64_t physical = paging_virtual_to_physical((uintptr_t)ptr, PAGE_SIZE);
+    if (physical == UINT64_MAX ||
+        (physical & (PAGE_SIZE - 1U)) != 0U ||
+        physical >= PMM_MAX_PHYSICAL_ADDRESS)
         return;
 
     spinlock_lock(&pmm_lock);
@@ -489,7 +563,7 @@ void pmm_free_block(void* ptr)
         return;
     }
 
-    uint32_t block = (uint32_t)(address / PAGE_SIZE);
+    uint32_t block = (uint32_t)(physical / PAGE_SIZE);
 
     if (block >= total_blocks ||
         bitmap_test(pmm_reserved_bitmap, block) ||

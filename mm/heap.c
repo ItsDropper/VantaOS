@@ -128,17 +128,24 @@ static int heap_add_page(void)
     if (heap_pages >= HEAP_MAX_SIZE / PAGE_SIZE)
         return 0;
 
-    void* physical = pmm_alloc_block();
+    void* physical = pmm_alloc_block_any();
 
     if (!physical)
         return 0;
+    uint64_t physical_address = paging_virtual_to_physical(
+        (uintptr_t)physical, PAGE_SIZE);
+    if (physical_address == UINT64_MAX)
+    {
+        pmm_free_block(physical);
+        return 0;
+    }
 
     uintptr_t virtual_address =
         HEAP_VIRTUAL_BASE +
         (uintptr_t)heap_pages * PAGE_SIZE;
 
     if (!paging_map_page(virtual_address,
-                         (uintptr_t)physical))
+                         (uintptr_t)physical_address))
     {
         pmm_free_block(physical);
         return 0;

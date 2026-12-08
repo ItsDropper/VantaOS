@@ -20,6 +20,7 @@ pic = read("arch/x86_64/pic.c")
 apic = read("arch/x86_64/apic.c")
 acpi = read("arch/x86_64/acpi.c")
 paging = read("mm/paging.c")
+uefi = read("boot/uefi/loader.c")
 timer = read("kernel/time/timer.c")
 kbd = read("drivers/input/ps/2/keyboard.c")
 mouse = read("drivers/input/ps/2/mouse.c")
@@ -32,6 +33,13 @@ ints = read("arch/x86_64/interrupts.c")
 assert "paging_map_firmware_range" in acpi
 assert "ACPI_IDENTITY_LIMIT 0xC0000000ULL" in acpi
 assert "int paging_map_firmware_range" in paging
+
+# UEFI memory descriptors are versioned, aligned records; reject malformed
+# strides/maps instead of walking firmware-provided memory with a bad stride.
+assert "descriptor_version != UEFI_MEMORY_DESCRIPTOR_VERSION" in uefi
+assert "descriptor_size % sizeof(UINT64) != 0U" in uefi
+assert "*map_size % descriptor_size != 0U" in uefi
+assert "descriptor->PhysicalStart & (EFI_PAGE_SIZE - 1U)" in uefi
 
 # 2. IRQ stubs must pick the EOI target through pic_send_eoi, never hard-code
 #    the LAPIC: virtual-wire/ExtINT delivery needs an 8259 EOI.

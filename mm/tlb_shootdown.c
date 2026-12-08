@@ -36,6 +36,13 @@ int paging_tlb_shootdown(paging_address_space_t* address_space,
         (virtual_address & (PAGE_SIZE - 1U)) != 0)
         return 0;
 
+    /*
+     * The kernel page tables are shared by every address space. A change to
+     * that root must invalidate the translation on every online CPU, even
+     * when it is currently executing a user address space.
+     */
+    int global_mapping = address_space == paging_get_kernel_address_space();
+
     uint64_t saved_flags;
     __asm__ volatile ("pushfq; popq %0" : "=r"(saved_flags));
 
@@ -57,8 +64,9 @@ int paging_tlb_shootdown(paging_address_space_t* address_space,
 
     cpu_local_t* current = cpu_local_current();
     if (current && current->self == current &&
-        __atomic_load_n(&current->current_address_space, __ATOMIC_ACQUIRE) ==
-            address_space)
+        (global_mapping ||
+         __atomic_load_n(&current->current_address_space, __ATOMIC_ACQUIRE) ==
+             address_space))
         invalidate_page(virtual_address);
 
     uint64_t generation = ++tlb_shootdown_generation;
@@ -71,11 +79,14 @@ int paging_tlb_shootdown(paging_address_space_t* address_space,
     {
         cpu_local_t* target = (cpu_local_t*)cpu_local_get(i);
         if (!target || target == current ||
-            __atomic_load_n(&target->current_address_space,
-                            __ATOMIC_ACQUIRE) != address_space)
+            (!global_mapping &&
+             __atomic_load_n(&target->current_address_space,
+                             __ATOMIC_ACQUIRE) != address_space))
             continue;
 
-        __atomic_store_n(&target->tlb_address_space, address_space,
+        /* NULL is the mailbox's explicit all-address-spaces target. */
+        __atomic_store_n(&target->tlb_address_space,
+                         global_mapping ? NULL : address_space,
                          __ATOMIC_RELAXED);
         __atomic_store_n(&target->tlb_address, virtual_address,
                          __ATOMIC_RELAXED);
@@ -168,7 +179,7 @@ void paging_tlb_shootdown_handle_interrupt(void)
             uintptr_t address = __atomic_load_n(
                 &local->tlb_address, __ATOMIC_RELAXED);
 
-            if (target_space &&
+            if (!target_space ||
                 __atomic_load_n(&local->current_address_space,
                                 __ATOMIC_ACQUIRE) == target_space)
                 invalidate_page(address);

@@ -16,7 +16,7 @@
 #include "vanta_boot_info.h"
 
 #ifdef VANTAOS_SELF_TEST
-static multiboot_memory_map_t boot_info_test_map[2];
+static multiboot_memory_map_t boot_info_test_map[3];
 
 static void boot_info_adapter_probe(const vanta_boot_info_t* normalized)
 {
@@ -32,6 +32,12 @@ static void boot_info_adapter_probe(const vanta_boot_info_t* normalized)
     boot_info_test_map[1] = (multiboot_memory_map_t){
         .size = 20U,
         .addr = 0x4000000ULL,
+        .len = 0x100000ULL,
+        .type = MULTIBOOT_MEMORY_AVAILABLE
+    };
+    boot_info_test_map[2] = (multiboot_memory_map_t){
+        .size = 20U,
+        .addr = 0x4100000ULL,
         .len = 0x100000ULL,
         .type = MULTIBOOT_MEMORY_RESERVED
     };
@@ -57,9 +63,9 @@ static void boot_info_adapter_probe(const vanta_boot_info_t* normalized)
         (converted.flags & VANTA_BOOT_FLAG_FRAMEBUFFER_VALID) != 0 &&
         converted.memory_region_count == 2U &&
         converted.memory_regions[0].base == 0x100000ULL &&
-        converted.memory_regions[0].length == 0x3F00000ULL &&
+        converted.memory_regions[0].length == 0x4000000ULL &&
         converted.memory_regions[0].type == VANTA_MEMORY_USABLE &&
-        converted.memory_regions[1].base == 0x4000000ULL &&
+        converted.memory_regions[1].base == 0x4100000ULL &&
         converted.memory_regions[1].type == VANTA_MEMORY_RESERVED &&
         converted.framebuffer.address == 0xE0000000ULL &&
         converted.framebuffer.width == 1024U &&

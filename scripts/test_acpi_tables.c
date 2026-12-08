@@ -12,8 +12,13 @@ static int firmware_window_enabled = 1;
 static unsigned firmware_window_requests;
 int paging_map_firmware_range(uint64_t address, uint64_t length)
 {
-    if (length == 0U || length > UINT64_MAX - address) return 0;
-    if (address + length <= 0x40000000ULL) return 1;
+    if (length == 0U || address == 0U ||
+        length > UINT64_MAX - address) return 0;
+    uint64_t end = address + length;
+    if (end <= 0x40000000ULL) return 1;
+    if (address < 0xC0000000ULL && end > 0xC0000000ULL) return 0;
+    if (address >= 0xC0000000ULL && end > 0x100000000ULL) return 0;
+    if (end > 0x100000000ULL) return 0;
     ++firmware_window_requests;
     return firmware_window_enabled;
 }
@@ -125,6 +130,8 @@ int main(void)
         PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS |
         MAP_FIXED_NOREPLACE, -1, 0);
     if (high_alias == MAP_FAILED) { perror("ACPI 3-4 GiB alias mmap"); return 1; }
+    assert(paging_firmware_virtual_address(0xBFFFFFF0ULL, 0x100U) == 0U);
+    assert(paging_firmware_virtual_address(0xFFFFFFF0ULL, 0x100U) == 0U);
     memset(high_alias, 0, 0x10000U);
     uint8_t* alias_rsdt = high_alias + 0x1000U;
     uint8_t* alias_fadt = high_alias + 0x2000U;

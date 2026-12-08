@@ -79,6 +79,7 @@ int paging_tlb_shootdown(paging_address_space_t* address_space,
     {
         cpu_local_t* target = (cpu_local_t*)cpu_local_get(i);
         if (!target || target == current ||
+            __atomic_load_n(&target->online, __ATOMIC_ACQUIRE) == 0U ||
             (!global_mapping &&
              __atomic_load_n(&target->current_address_space,
                              __ATOMIC_ACQUIRE) != address_space))

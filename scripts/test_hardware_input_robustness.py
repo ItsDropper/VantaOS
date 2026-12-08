@@ -21,6 +21,7 @@ apic = read("arch/x86_64/apic.c")
 acpi = read("arch/x86_64/acpi.c")
 paging = read("mm/paging.c")
 uefi = read("boot/uefi/loader.c")
+tlb = read("mm/tlb_shootdown.c")
 timer = read("kernel/time/timer.c")
 kbd = read("drivers/input/ps/2/keyboard.c")
 mouse = read("drivers/input/ps/2/mouse.c")
@@ -37,6 +38,10 @@ assert "int paging_map_firmware_range" in paging
 assert "kernel_pdpt[4]" in paging
 assert "firmware_high_pd[index] = entry" in paging
 assert "paging_tlb_shootdown(&kernel_address_space, virtual_chunk)" in paging
+assert "address_space == paging_get_kernel_address_space()" in tlb
+assert "global_mapping ? NULL : address_space" in tlb
+assert "if (!target_space ||" in tlb
+assert "target->online" in tlb
 
 # UEFI memory descriptors are versioned, aligned records; reject malformed
 # strides/maps instead of walking firmware-provided memory with a bad stride.

@@ -447,21 +447,28 @@ int paging_map_firmware_range(uint64_t physical_address, uint64_t length)
 
     uint64_t nx = __atomic_load_n(&nx_enabled, __ATOMIC_ACQUIRE) ?
                   PAGE_NX : 0U;
+    int mapping_changed = 0;
     if (alias_window)
     {
         if ((kernel_pdpt[4] & PAGE_PRESENT) == 0U)
+        {
             kernel_pdpt[4] = (uint64_t)(uintptr_t)firmware_high_pd |
                              PAGE_PRESENT | PAGE_WRITE;
+            mapping_changed = 1;
+        }
         for (; chunk < limit; chunk += PAGE_2M)
         {
             uint32_t index = (uint32_t)((chunk - three_gib) >> 21U);
             uint64_t entry = chunk | PAGE_PRESENT | PAGE_WRITE |
                              0x080U /* PS */ | 0x018U /* PWT + PCD */ | nx;
             if ((firmware_high_pd[index] & PAGE_PRESENT) == 0U)
+            {
                 firmware_high_pd[index] = entry;
-            uintptr_t alias = (uintptr_t)(0x100000000ULL +
-                                           chunk - three_gib);
-            __asm__ volatile ("invlpg (%0)" : : "r"(alias) : "memory");
+                mapping_changed = 1;
+                uintptr_t alias = (uintptr_t)(0x100000000ULL +
+                                               chunk - three_gib);
+                __asm__ volatile ("invlpg (%0)" : : "r"(alias) : "memory");
+            }
         }
     }
     else
@@ -472,13 +479,19 @@ int paging_map_firmware_range(uint64_t physical_address, uint64_t length)
             uint32_t index = (uint32_t)((chunk >> 21U) & 0x1FFU);
             uint64_t* pd = firmware_pd[gib - 1U];
             if ((kernel_pdpt[gib] & PAGE_PRESENT) == 0U)
+            {
                 kernel_pdpt[gib] = (uint64_t)(uintptr_t)pd |
                                    PAGE_PRESENT | PAGE_WRITE;
+                mapping_changed = 1;
+            }
             if ((pd[index] & PAGE_PRESENT) == 0U)
+            {
                 pd[index] = chunk | PAGE_PRESENT | PAGE_WRITE |
                             0x080U /* PS */ | 0x018U /* PWT + PCD */ | nx;
-            __asm__ volatile ("invlpg (%0)" : : "r"((uintptr_t)chunk) :
-                              "memory");
+                mapping_changed = 1;
+                __asm__ volatile ("invlpg (%0)" : : "r"((uintptr_t)chunk) :
+                                  "memory");
+            }
         }
     }
     paging_lock_release(saved_flags);
@@ -488,6 +501,9 @@ int paging_map_firmware_range(uint64_t physical_address, uint64_t length)
      * the newly installed 2 MiB translations on every online CPU, not just
      * the BSP executing this firmware-table walk.
      */
+    if (!mapping_changed)
+        return 1;
+
     for (chunk = physical_address < one_gib ? one_gib :
                 (physical_address & ~(PAGE_2M - 1ULL));
          chunk < limit; chunk += PAGE_2M)

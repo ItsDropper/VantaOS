@@ -602,6 +602,7 @@ static EFI_STATUS refresh_memory_map(
     boot_info->memory_region_count = 0;
     boot_info->flags &= ~(VANTA_BOOT_FLAG_MEMORY_MAP_VALID |
                           VANTA_BOOT_FLAG_MEMORY_MAP_TRUNCATED);
+    int saw_memory_above_4g = 0;
 
     for (UINTN offset = 0; offset < *map_size; offset += descriptor_size)
     {
@@ -629,6 +630,10 @@ static EFI_STATUS refresh_memory_map(
             return EFI_LOAD_ERROR;
         }
 
+        if (descriptor->PhysicalStart >= UEFI_MAX_PHYSICAL_ADDRESS ||
+            length > UEFI_MAX_PHYSICAL_ADDRESS - descriptor->PhysicalStart)
+            saw_memory_above_4g = 1;
+
         if (boot_info->memory_region_count >=
             VANTA_BOOT_INFO_MAX_MEMORY_REGIONS)
         {
@@ -649,6 +654,9 @@ static EFI_STATUS refresh_memory_map(
         serial_write("VANTAOS_UEFI_MEMORY_MAP_EMPTY_FAIL\n");
         return EFI_LOAD_ERROR;
     }
+
+    if (saw_memory_above_4g)
+        serial_write("VANTAOS_UEFI_MEMORY_MAP_ABOVE_4G\n");
 
     boot_info->flags |= VANTA_BOOT_FLAG_MEMORY_MAP_VALID;
     return EFI_SUCCESS;

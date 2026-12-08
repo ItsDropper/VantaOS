@@ -28,5 +28,20 @@ int main(void)
     assert(!apic_id_requires_x2apic(254U));
     assert(!apic_id_requires_x2apic(255U));
     assert(apic_id_requires_x2apic(256U));
+
+    /* xAPIC's architectural base field is 36-bit, not limited to 4 GiB. */
+    assert(apic_xapic_mmio_base_valid(0xFEE00000ULL));
+    assert(apic_xapic_mmio_base_valid(0x1FEE00000ULL));
+    assert(apic_xapic_mmio_base_valid(APIC_XAPIC_BASE_MASK));
+    assert(!apic_xapic_mmio_base_valid(0U));
+    assert(!apic_xapic_mmio_base_valid(0xFEE00001ULL));
+    assert(!apic_xapic_mmio_base_valid(0x1000000000ULL));
+
+    /* The MADT IOAPIC address field is 32-bit and page aligned. */
+    assert(apic_ioapic_mmio_base_valid(0xFEC00000ULL));
+    assert(apic_ioapic_mmio_base_valid(0xFFFFF000ULL));
+    assert(!apic_ioapic_mmio_base_valid(0x100000000ULL));
+    assert(!apic_ioapic_mmio_base_valid(0xFEC00001ULL));
+    assert(!apic_ioapic_mmio_base_valid(0U));
     return 0;
 }

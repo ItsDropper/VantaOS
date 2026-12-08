@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "vm_region.h"
+#include "vanta_boot_info.h"
 
 #define PAGE_SIZE 4096U
 #define PAGE_PRESENT 0x001U
@@ -63,9 +64,13 @@ typedef enum
     PAGING_DEMAND_EXISTS      /* leaf already present; nothing changed */
 } paging_demand_result_t;
 
-void paging_initialize(void);
+void paging_initialize(const vanta_boot_info_t* boot_info);
 /* CPU-reported physical address limit, initialized with paging. */
 uint64_t paging_physical_address_limit(void);
+/* Direct-map translation helpers. Length must fit entirely in mapped RAM. */
+int paging_direct_map_covers_range(uint64_t physical_address, uint64_t length);
+uintptr_t paging_physical_to_virtual(uint64_t physical_address, uint64_t length);
+uint64_t paging_virtual_to_physical(uintptr_t virtual_address, uint64_t length);
 /*
  * Map a firmware-table range. Physical 1-3 GiB is identity-mapped; physical
  * 3-4 GiB is mapped through the shared virtual 4-5 GiB alias. Returns 1 only

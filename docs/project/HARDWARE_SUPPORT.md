@@ -4,6 +4,9 @@ VantaOS is an experimental x86-64 OS. Source code for a driver is not proof that
 
 ## Current verification
 
+The kernel now builds a sparse 64 GiB-capable direct-map page-table layout for complete 2 MiB chunks explicitly marked usable or bootloader-reclaimable by the boot memory map. The first 1 GiB remains identity mapped. This is mapping infrastructure only: the PMM allocator is still capped at 4 GiB and existing frame consumers have not yet migrated to direct-map virtual pointers. No claim of usable RAM above 4 GiB is made yet.
+
+
 | Area | Current evidence | Status |
 | --- | --- | --- |
 | x86-64 boot path | GRUB/Multiboot QEMU regressions plus a separate OVMF UEFI loader/kernel handoff workflow | Verified in tested QEMU/OVMF configurations; physical firmware still unverified |

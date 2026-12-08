@@ -43,6 +43,19 @@ assert "global_mapping ? NULL : address_space" in tlb
 assert "if (!target_space ||" in tlb
 assert "target->online" in tlb
 
+# Physical RAM direct-map invariants: only usable/reclaimable complete 2 MiB
+# chunks are mapped cacheably, in a distinct canonical PML4 slot.
+assert "PAGING_DIRECT_MAP_SIZE 0x1000000000ULL" in paging
+assert "PAGING_DIRECT_MAP_BASE 0xFFFF800000000000ULL" in paging
+assert "paging_build_direct_map(boot_info)" in paging
+assert "VANTA_MEMORY_USABLE" in paging and "VANTA_MEMORY_BOOTLOADER_RECLAIMABLE" in paging
+assert "PAGE_LARGE" in paging and "kernel_pml4[256]" in paging
+assert "paging_direct_map_covers_range" in paging
+assert "paging_physical_to_virtual" in paging
+assert "paging_virtual_to_physical" in paging
+assert "paging_initialize(boot_info)" in read("kernel/init.c")
+assert read("kernel/init.c").index("paging_initialize(boot_info)") < read("kernel/init.c").index("pmm_initialize(boot_info)")
+
 # UEFI memory descriptors are versioned, aligned records; reject malformed
 # strides/maps instead of walking firmware-provided memory with a bad stride.
 assert "descriptor_version != UEFI_MEMORY_DESCRIPTOR_VERSION" in uefi

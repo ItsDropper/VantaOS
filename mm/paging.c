@@ -19,10 +19,19 @@
 
 #define ADDRESS_SPACE_MAX 32U
 #define PAGE_2M 0x200000ULL
+#define PAGE_LARGE 0x080ULL
+#define PAGING_DIRECT_MAP_SIZE 0x1000000000ULL /* 64 GiB */
+#define PAGING_DIRECT_MAP_FIRST_GIB 1U
+#define PAGING_DIRECT_MAP_PD_COUNT 64U
+#define PAGING_DIRECT_MAP_BASE 0xFFFF800000000000ULL
 
 static uint64_t kernel_pml4[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
 static uint64_t kernel_pdpt[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
 static uint64_t kernel_pd[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
+/* Sparse 2 MiB direct map for usable RAM above the 1 GiB identity window. */
+static uint64_t direct_map_pdpt[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
+static uint64_t direct_map_pd[PAGING_DIRECT_MAP_PD_COUNT][PAGING_TABLE_ENTRIES]
+    __attribute__((aligned(4096)));
 static uint64_t heap_pd[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
 static uint64_t high_pd[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
 /* Identity windows for firmware tables between 1 GiB and 3 GiB (PDPT 1 and 2). */
@@ -200,6 +209,141 @@ uint64_t paging_physical_address_limit(void)
     return __atomic_load_n(&physical_address_limit,__ATOMIC_ACQUIRE);
 }
 
+/*
+ * Build a cacheable direct map only for complete 2 MiB chunks explicitly
+ * described as usable or bootloader-reclaimable RAM. Reserved/MMIO holes are
+ * intentionally absent: mapping them with WB cache attributes would be unsafe.
+ * The first GiB keeps its existing identity map for early boot compatibility.
+ */
+static void paging_build_direct_map(const vanta_boot_info_t* boot_info)
+{
+    if (!boot_info ||
+        boot_info->magic != VANTA_BOOT_INFO_MAGIC ||
+        boot_info->version != VANTA_BOOT_INFO_VERSION ||
+        boot_info->struct_size < sizeof(*boot_info) ||
+        boot_info->memory_region_count == 0U ||
+        boot_info->memory_region_count > VANTA_BOOT_INFO_MAX_MEMORY_REGIONS ||
+        (boot_info->flags & VANTA_BOOT_FLAG_MEMORY_MAP_VALID) == 0U)
+        return;
+
+    uint64_t limit = paging_physical_address_limit();
+    if (limit > PAGING_DIRECT_MAP_SIZE)
+        limit = PAGING_DIRECT_MAP_SIZE;
+    if (limit <= (1ULL << 30U))
+        return;
+
+    for (uint32_t gib = PAGING_DIRECT_MAP_FIRST_GIB;
+         gib < PAGING_DIRECT_MAP_PD_COUNT && ((uint64_t)gib << 30U) < limit;
+         gib++)
+    {
+        direct_map_pdpt[gib] =
+            (uint64_t)(uintptr_t)direct_map_pd[gib] |
+            PAGE_PRESENT | PAGE_WRITE;
+    }
+
+    for (uint32_t i = 0U; i < boot_info->memory_region_count; i++)
+    {
+        const vanta_memory_region_t* region = &boot_info->memory_regions[i];
+        if ((region->type != VANTA_MEMORY_USABLE &&
+             region->type != VANTA_MEMORY_BOOTLOADER_RECLAIMABLE) ||
+            region->length == 0U ||
+            region->length > UINT64_MAX - region->base)
+            continue;
+
+        uint64_t start = region->base;
+        uint64_t end = region->base + region->length;
+        if (start < (1ULL << 30U))
+            start = 1ULL << 30U;
+        if (end > limit)
+            end = limit;
+        if (start > UINT64_MAX - (PAGE_2M - 1ULL))
+            continue;
+        start = (start + PAGE_2M - 1ULL) & ~(PAGE_2M - 1ULL);
+        end &= ~(PAGE_2M - 1ULL);
+
+        for (uint64_t physical = start; physical < end;
+             physical += PAGE_2M)
+        {
+            uint32_t gib = (uint32_t)(physical >> 30U);
+            uint32_t pd_index = (uint32_t)((physical >> 21U) & 0x1FFU);
+            if (gib >= PAGING_DIRECT_MAP_PD_COUNT)
+                break;
+
+            uint64_t flags = PAGE_PRESENT | PAGE_WRITE | PAGE_LARGE;
+            if (paging_nx_available())
+                flags |= PAGE_NX;
+            direct_map_pd[gib][pd_index] = physical | flags;
+        }
+    }
+
+    kernel_pml4[256] =
+        (uint64_t)(uintptr_t)direct_map_pdpt |
+        PAGE_PRESENT | PAGE_WRITE;
+}
+
+/* True only when every byte in the range has a valid direct/identity mapping. */
+int paging_direct_map_covers_range(uint64_t physical_address, uint64_t length)
+{
+    if (length == 0U || length > UINT64_MAX - physical_address)
+        return 0;
+    uint64_t end = physical_address + length;
+    if (end <= (1ULL << 30U))
+        return 1;
+    /* Identity and direct-map windows are not virtually contiguous. */
+    if (physical_address < (1ULL << 30U))
+        return 0;
+    if (physical_address >= paging_physical_address_limit() ||
+        end > paging_physical_address_limit() ||
+        end > PAGING_DIRECT_MAP_SIZE)
+        return 0;
+
+    uint64_t chunk = physical_address & ~(PAGE_2M - 1ULL);
+    while (chunk < end)
+    {
+        uint32_t gib = (uint32_t)(chunk >> 30U);
+        uint32_t pd_index = (uint32_t)((chunk >> 21U) & 0x1FFU);
+        if (gib >= PAGING_DIRECT_MAP_PD_COUNT)
+            return 0;
+        uint64_t entry = direct_map_pd[gib][pd_index];
+        if ((entry & (PAGE_PRESENT | PAGE_LARGE)) !=
+                (PAGE_PRESENT | PAGE_LARGE) ||
+            (entry & 0x000FFFFFFFE00000ULL) != chunk)
+            return 0;
+        if (chunk > UINT64_MAX - PAGE_2M)
+            return 0;
+        chunk += PAGE_2M;
+    }
+    return 1;
+}
+
+uintptr_t paging_physical_to_virtual(uint64_t physical_address,
+                                     uint64_t length)
+{
+    if (!paging_direct_map_covers_range(physical_address, length))
+        return 0U;
+    if (physical_address < (1ULL << 30U))
+        return (uintptr_t)physical_address;
+    return (uintptr_t)(PAGING_DIRECT_MAP_BASE + physical_address);
+}
+
+uint64_t paging_virtual_to_physical(uintptr_t virtual_address,
+                                    uint64_t length)
+{
+    if (virtual_address < (uintptr_t)(1ULL << 30U))
+        return paging_direct_map_covers_range((uint64_t)virtual_address,
+                                              length) ?
+               (uint64_t)virtual_address : UINT64_MAX;
+
+    if ((uint64_t)virtual_address < PAGING_DIRECT_MAP_BASE ||
+        (uint64_t)virtual_address >=
+            PAGING_DIRECT_MAP_BASE + PAGING_DIRECT_MAP_SIZE)
+        return UINT64_MAX;
+
+    uint64_t physical = (uint64_t)virtual_address - PAGING_DIRECT_MAP_BASE;
+    return paging_direct_map_covers_range(physical, length) ?
+           physical : UINT64_MAX;
+}
+
 static int paging_enable_nx(void)
 {
     uint32_t eax = 0x80000000U, ebx, ecx, edx;
@@ -227,7 +371,7 @@ int paging_nx_available(void)
     return __atomic_load_n(&nx_enabled, __ATOMIC_ACQUIRE) != 0U;
 }
 
-void paging_initialize(void)
+void paging_initialize(const vanta_boot_info_t* boot_info)
 {
     __atomic_store_n(&physical_address_limit,
                      paging_detect_physical_address_limit(),__ATOMIC_RELEASE);
@@ -238,6 +382,10 @@ void paging_initialize(void)
         kernel_pml4[i] = 0;
         kernel_pdpt[i] = 0;
         kernel_pd[i] = 0;
+        direct_map_pdpt[i] = 0;
+        if (i < PAGING_DIRECT_MAP_PD_COUNT)
+            for (uint32_t d = 0U; d < PAGING_TABLE_ENTRIES; d++)
+                direct_map_pd[i][d] = 0;
         heap_pd[i] = 0;
         high_pd[i] = 0;
         firmware_pd[0][i] = 0;
@@ -267,6 +415,8 @@ void paging_initialize(void)
     kernel_pml4[0] =
         (uint64_t)(uintptr_t)kernel_pdpt |
         PAGE_PRESENT | PAGE_WRITE;
+
+    paging_build_direct_map(boot_info);
 
     kernel_pdpt[3] =
         (uint64_t)(uintptr_t)high_pd |

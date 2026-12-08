@@ -129,9 +129,11 @@ int main(void)
     uint8_t* alias_rsdt = high_alias + 0x1000U;
     uint8_t* alias_fadt = high_alias + 0x2000U;
     uint8_t* alias_dsdt = high_alias + 0x3000U;
-    table(alias_rsdt, "RSDT", 40U);
+    uint8_t* alias_madt = high_alias + 0x4000U;
+    table(alias_rsdt, "RSDT", 44U);
     *(uint32_t*)(alias_rsdt + 36U) = 0xD0002000U;
-    checksum(alias_rsdt, 40U, 9U);
+    *(uint32_t*)(alias_rsdt + 40U) = 0xD0004000U;
+    checksum(alias_rsdt, 44U, 9U);
     table(alias_fadt, "FACP", 148U);
     alias_fadt[8U] = 6U;
     *(uint32_t*)(alias_fadt + 40U) = 0xD0003000U;
@@ -139,12 +141,29 @@ int main(void)
     checksum(alias_fadt, 148U, 9U);
     table(alias_dsdt, "DSDT", 40U);
     checksum(alias_dsdt, 40U, 9U);
+    table(alias_madt, "APIC", 76U);
+    *(uint32_t*)(alias_madt + 36U) = 0xFEE00000U;
+    alias_madt[44U] = 0U; alias_madt[45U] = 8U;
+    alias_madt[46U] = 0U; alias_madt[47U] = 0U;
+    *(uint32_t*)(alias_madt + 48U) = 1U;
+    alias_madt[52U] = 1U; alias_madt[53U] = 12U;
+    alias_madt[54U] = 1U;
+    *(uint32_t*)(alias_madt + 56U) = 0xFEC00000U;
+    *(uint32_t*)(alias_madt + 60U) = 0U;
+    alias_madt[64U] = 5U; alias_madt[65U] = 12U;
+    *(uint64_t*)(alias_madt + 68U) = 0x1FEE00000ULL;
+    checksum(alias_madt, 76U, 9U);
     *(uint32_t*)(rsdp + 16U) = 0xD0001000U;
     checksum(rsdp, 20U, 8U);
     firmware_window_requests = 0U;
     assert(acpi_discover_tables(&info));
     assert(info.dsdt_address == 0xD0003000U && info.sci_interrupt == 9U);
     assert(firmware_window_requests > 0U);
+    acpi_platform_info_t alias_platform;
+    assert(acpi_discover_platform(&alias_platform));
+    assert(alias_platform.local_apic_address == 0x1FEE00000ULL);
+    assert(alias_platform.io_apic_address == 0xFEC00000U);
+    assert(alias_platform.cpu_count == 1U);
 
     /* If the alias cannot be mapped, discovery fails closed. */
     firmware_window_enabled = 0;

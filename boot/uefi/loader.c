@@ -639,7 +639,7 @@ static EFI_STATUS refresh_memory_map(
                 boot_info, descriptor->PhysicalStart, length,
                 normalize_efi_memory_type(descriptor->Type)))
         {
-            serial_write("VANTAOS_UEFI_MEMORY_MAP_CAPACITY_FAIL\\n");
+            serial_write("VANTAOS_UEFI_MEMORY_MAP_CAPACITY_FAIL\n");
             return EFI_UNSUPPORTED;
         }
     }

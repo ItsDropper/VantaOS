@@ -62,14 +62,31 @@ static uint8_t checksum8(const void* memory, uint32_t length)
     return sum;
 }
 
-int paging_map_firmware_range(uint64_t physical_address, uint64_t length);
+uintptr_t paging_firmware_virtual_address(uint64_t physical_address,
+                                          uint64_t length);
+
+static const void* physical_pointer(uint64_t address, uint64_t length)
+{
+    if (address == 0U || length == 0U)
+        return NULL;
+    uintptr_t mapped = paging_firmware_virtual_address(address, length);
+    return mapped != 0U ? (const void*)mapped : NULL;
+}
 
 static int physical_range(uint64_t address, uint64_t length)
 {
-    return address != 0 && length != 0 &&
-           address < ACPI_IDENTITY_LIMIT &&
-           length <= ACPI_IDENTITY_LIMIT - address &&
-           paging_map_firmware_range(address, length);
+    return physical_pointer(address, length) != NULL;
+}
+
+static int firmware_pointer_range(const void* pointer, uint64_t length)
+{
+    uint64_t address = (uint64_t)(uintptr_t)pointer;
+    const uint64_t alias_base = 0x100000000ULL;
+    const uint64_t alias_end = 0x140000000ULL;
+    const uint64_t physical_alias_base = 0xC0000000ULL;
+    if (address >= alias_base && address < alias_end)
+        address = physical_alias_base + (address - alias_base);
+    return physical_range(address, length);
 }
 
 static const acpi_rsdp_v1_t* scan_rsdp(void)
@@ -115,7 +132,7 @@ static int table_valid(const acpi_sdt_header_t* table,
     if (!table || !signature_is(table->signature, signature) ||
         table->length < sizeof(acpi_sdt_header_t) ||
         table->length > ACPI_MAX_TABLE_SIZE ||
-        !physical_range((uint64_t)(uintptr_t)table, table->length))
+        !firmware_pointer_range(table, table->length))
         return 0;
     return checksum8(table, table->length) == 0;
 }
@@ -124,45 +141,64 @@ static const acpi_sdt_header_t* acpi_get_root_table(
     unsigned int* entry_size_out)
 {
     const acpi_rsdp_v1_t* rsdp = NULL;
+    uint64_t rsdp_address = 0U;
     const vanta_boot_info_t* boot = kernel_get_boot_info();
     if (boot &&
-        (boot->flags & ACPI_RSDP_VALID_FLAG) &&
-        physical_range(boot->acpi_rsdp_address, sizeof(acpi_rsdp_v1_t)))
+        (boot->flags & ACPI_RSDP_VALID_FLAG))
     {
-        const acpi_rsdp_v1_t* candidate =
-            (const acpi_rsdp_v1_t*)(uintptr_t)boot->acpi_rsdp_address;
-        if (checksum8(candidate, 20U) == 0)
-            rsdp = candidate;
+        rsdp_address = boot->acpi_rsdp_address;
+        rsdp = (const acpi_rsdp_v1_t*)physical_pointer(
+            rsdp_address, sizeof(acpi_rsdp_v1_t));
+        if (rsdp && checksum8(rsdp, 20U) != 0U)
+            rsdp = NULL;
     }
     if (!rsdp)
+    {
         rsdp = scan_rsdp();
+        rsdp_address = (uint64_t)(uintptr_t)rsdp;
+    }
     if (!rsdp)
         return NULL;
 
     uint64_t root_address = rsdp->rsdt_address;
     unsigned int entry_size = sizeof(uint32_t);
-    if (rsdp->revision >= 2)
+    if (rsdp->revision >= 2U)
     {
-        const acpi_rsdp_v2_t* extended = (const acpi_rsdp_v2_t*)rsdp;
-        if (extended->length >= sizeof(acpi_rsdp_v2_t) &&
-            physical_range((uint64_t)(uintptr_t)rsdp, extended->length) &&
-            checksum8(extended, extended->length) == 0 &&
-            physical_range(extended->xsdt_address,
-                           sizeof(acpi_sdt_header_t)))
+        const acpi_rsdp_v2_t* extended_header =
+            (const acpi_rsdp_v2_t*)physical_pointer(
+                rsdp_address, sizeof(acpi_rsdp_v2_t));
+        if (extended_header &&
+            extended_header->length >= sizeof(acpi_rsdp_v2_t) &&
+            extended_header->length <= 4096U)
         {
-            root_address = extended->xsdt_address;
-            entry_size = sizeof(uint64_t);
+            const acpi_rsdp_v2_t* extended =
+                (const acpi_rsdp_v2_t*)physical_pointer(
+                    rsdp_address, extended_header->length);
+            if (extended &&
+                checksum8(extended, extended->length) == 0U &&
+                physical_range(extended->xsdt_address,
+                               sizeof(acpi_sdt_header_t)))
+            {
+                root_address = extended->xsdt_address;
+                entry_size = sizeof(uint64_t);
+            }
         }
     }
 
-    if (!physical_range(root_address, sizeof(acpi_sdt_header_t)))
+    const acpi_sdt_header_t* root_header =
+        (const acpi_sdt_header_t*)physical_pointer(
+            root_address, sizeof(acpi_sdt_header_t));
+    if (!root_header ||
+        root_header->length < sizeof(acpi_sdt_header_t) ||
+        root_header->length > ACPI_MAX_TABLE_SIZE)
         return NULL;
     const acpi_sdt_header_t* root =
-        (const acpi_sdt_header_t*)(uintptr_t)root_address;
+        (const acpi_sdt_header_t*)physical_pointer(
+            root_address, root_header->length);
     const char* signature =
         entry_size == sizeof(uint64_t) ? "XSDT" : "RSDT";
-    if (!table_valid(root, signature) ||
-        (root->length - sizeof(*root)) % entry_size != 0)
+    if (!root || !table_valid(root, signature) ||
+        (root->length - sizeof(*root)) % entry_size != 0U)
         return NULL;
 
     if (entry_size_out)
@@ -260,11 +296,15 @@ int acpi_discover_platform(acpi_platform_info_t* info)
         uint64_t address = entry_size == sizeof(uint64_t) ?
             *(const uint64_t*)(table_entries + i * entry_size) :
             *(const uint32_t*)(table_entries + i * entry_size);
-        if (!physical_range(address, sizeof(acpi_sdt_header_t)))
+        const acpi_sdt_header_t* header =
+            (const acpi_sdt_header_t*)physical_pointer(
+                address, sizeof(acpi_sdt_header_t));
+        if (!header || header->length < sizeof(*header) ||
+            header->length > ACPI_MAX_TABLE_SIZE)
             continue;
         const acpi_sdt_header_t* table =
-            (const acpi_sdt_header_t*)(uintptr_t)address;
-        if (signature_is(table->signature, "APIC"))
+            (const acpi_sdt_header_t*)physical_pointer(address, header->length);
+        if (table && signature_is(table->signature, "APIC"))
             return parse_madt(table, info);
     }
     return 0;
@@ -285,11 +325,15 @@ uint32_t acpi_discover_pci_mcfg(acpi_mcfg_region_t* regions,
         uint64_t address = entry_size == sizeof(uint64_t) ?
             *(const uint64_t*)(table_entries + i * entry_size) :
             *(const uint32_t*)(table_entries + i * entry_size);
-        if (!physical_range(address, sizeof(acpi_sdt_header_t)))
+        const acpi_sdt_header_t* header =
+            (const acpi_sdt_header_t*)physical_pointer(
+                address, sizeof(acpi_sdt_header_t));
+        if (!header || header->length < sizeof(*header) ||
+            header->length > ACPI_MAX_TABLE_SIZE)
             continue;
         const acpi_sdt_header_t* table =
-            (const acpi_sdt_header_t*)(uintptr_t)address;
-        if (!signature_is(table->signature, "MCFG"))
+            (const acpi_sdt_header_t*)physical_pointer(address, header->length);
+        if (!table || !signature_is(table->signature, "MCFG"))
             continue;
         if (!table_valid(table, "MCFG") || table->length < 44U ||
             ((table->length - 44U) % 16U) != 0U)
@@ -375,11 +419,15 @@ static uint64_t acpi_read64(const uint8_t* p)
 static const acpi_sdt_header_t* acpi_validated_table(
     uint64_t address, const char* signature)
 {
-    if (!physical_range(address, sizeof(acpi_sdt_header_t)))
+    const acpi_sdt_header_t* header =
+        (const acpi_sdt_header_t*)physical_pointer(
+            address, sizeof(acpi_sdt_header_t));
+    if (!header || header->length < sizeof(*header) ||
+        header->length > ACPI_MAX_TABLE_SIZE)
         return NULL;
     const acpi_sdt_header_t* table =
-        (const acpi_sdt_header_t*)(uintptr_t)address;
-    return table_valid(table, signature) ? table : NULL;
+        (const acpi_sdt_header_t*)physical_pointer(address, header->length);
+    return table && table_valid(table, signature) ? table : NULL;
 }
 
 int acpi_discover_tables(acpi_table_inventory_t* inventory)
@@ -403,11 +451,15 @@ int acpi_discover_tables(acpi_table_inventory_t* inventory)
         uint64_t address = entry_size == sizeof(uint64_t) ?
             acpi_read64(entries + i * entry_size) :
             acpi_read32(entries + i * entry_size);
-        if (!physical_range(address, sizeof(acpi_sdt_header_t)))
+        const acpi_sdt_header_t* header =
+            (const acpi_sdt_header_t*)physical_pointer(
+                address, sizeof(acpi_sdt_header_t));
+        if (!header || header->length < sizeof(*header) ||
+            header->length > ACPI_MAX_TABLE_SIZE)
             continue;
         const acpi_sdt_header_t* table =
-            (const acpi_sdt_header_t*)(uintptr_t)address;
-        if (!table_valid(table, table->signature))
+            (const acpi_sdt_header_t*)physical_pointer(address, header->length);
+        if (!table || !table_valid(table, table->signature))
             continue;
         if (signature_is(table->signature, "FACP"))
         {
@@ -561,7 +613,13 @@ static void acpi_aml_log_inventory(const acpi_table_inventory_t* tables)
             ++failed_tables;
             continue;
         }
-        const uint8_t* table = (const uint8_t*)(uintptr_t)addresses[i];
+        const uint8_t* table =
+            (const uint8_t*)physical_pointer(addresses[i], lengths[i]);
+        if (!table)
+        {
+            ++failed_tables;
+            continue;
+        }
         uint32_t found = 0U;
         if (acpi_aml_parse_table(table + 36U, lengths[i] - 36U,
                                  acpi_aml_log_device, NULL, &found))
@@ -646,14 +704,15 @@ void acpi_log_table_inventory(void)
         uint64_t address = entry_size == sizeof(uint64_t) ?
             *(const uint64_t*)(table_entries + i * entry_size) :
             *(const uint32_t*)(table_entries + i * entry_size);
-        if (!physical_range(address, sizeof(acpi_sdt_header_t)))
+        const acpi_sdt_header_t* header =
+            (const acpi_sdt_header_t*)physical_pointer(
+                address, sizeof(acpi_sdt_header_t));
+        if (!header || header->length < sizeof(*header) ||
+            header->length > ACPI_MAX_TABLE_SIZE)
             continue;
         const acpi_sdt_header_t* table =
-            (const acpi_sdt_header_t*)(uintptr_t)address;
-        if (table->length < sizeof(*table) ||
-            table->length > (16U * 1024U * 1024U) ||
-            !physical_range(address, table->length) ||
-            checksum8(table, table->length) != 0U)
+            (const acpi_sdt_header_t*)physical_pointer(address, header->length);
+        if (!table || !table_valid(table, table->signature))
             continue;
 
         serial_write("VANTAOS_HW_ACPI_TABLE signature=");

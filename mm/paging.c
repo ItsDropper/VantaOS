@@ -482,6 +482,22 @@ int paging_map_firmware_range(uint64_t physical_address, uint64_t length)
         }
     }
     paging_lock_release(saved_flags);
+
+    /*
+     * These kernel mappings are shared by every address space. Invalidate
+     * the newly installed 2 MiB translations on every online CPU, not just
+     * the BSP executing this firmware-table walk.
+     */
+    for (chunk = physical_address < one_gib ? one_gib :
+                (physical_address & ~(PAGE_2M - 1ULL));
+         chunk < limit; chunk += PAGE_2M)
+    {
+        uintptr_t virtual_chunk = alias_window ?
+            (uintptr_t)(0x100000000ULL + chunk - three_gib) :
+            (uintptr_t)chunk;
+        if (!paging_tlb_shootdown(&kernel_address_space, virtual_chunk))
+            return 0;
+    }
     return 1;
 }
 

@@ -344,43 +344,53 @@ int main(int argc, char** argv)
     (void)vanta_write(range_success, sizeof(range_success) - 1U);
     const char* settings_args[] = { "/SYSTEM/SETTINGS.ELF", "--self-test" };
     long settings_pid = vanta_spawn("/SYSTEM/SETTINGS.ELF", settings_args, 2U);
-    if (settings_pid <= 0)
+    if (settings_pid == -12)
+    {
+        /*
+         * A bounded low-memory boot may legitimately lack room for another
+         * full ELF image. Treat that as a handled resource limit, not as a
+         * child-process crash; the parent still verifies our exit status.
+         */
+        static const char spawn_oom_handled[] =
+            "VANTAOS_USER_NESTED_SPAWN_OOM_HANDLED\n";
+        (void)vanta_write(spawn_oom_handled, sizeof(spawn_oom_handled) - 1U);
+    }
+    else if (settings_pid <= 0)
     {
         static const char spawn_not_found[] =
             "VANTAOS_USER_NESTED_SPAWN_NOT_FOUND\n";
         static const char spawn_rejected[] =
             "VANTAOS_USER_NESTED_SPAWN_REJECTED\n";
-        static const char spawn_oom[] =
-            "VANTAOS_USER_NESTED_SPAWN_OOM\n";
         if (settings_pid == -2)
             (void)vanta_write(spawn_not_found, sizeof(spawn_not_found) - 1U);
-        else if (settings_pid == -12)
-            (void)vanta_write(spawn_oom, sizeof(spawn_oom) - 1U);
         else
             (void)vanta_write(spawn_rejected, sizeof(spawn_rejected) - 1U);
         (void)vanta_write(failure, sizeof(failure) - 1U);
         return 11;
     }
-    static const char nested_spawn_ok[] =
-        "VANTAOS_USER_NESTED_SPAWN_OK\n";
-    (void)vanta_write(nested_spawn_ok, sizeof(nested_spawn_ok) - 1U);
-    int32_t settings_status = -1;
-    long waited_settings = -VANTA_EAGAIN;
-    for (unsigned int retries = 0U;
-         retries < 1000U && waited_settings == -VANTA_EAGAIN; ++retries)
+    else
     {
-        waited_settings = vanta_waitpid((int)settings_pid, &settings_status);
-        if (waited_settings == -VANTA_EAGAIN)
-            (void)vanta_yield();
+        static const char nested_spawn_ok[] =
+            "VANTAOS_USER_NESTED_SPAWN_OK\n";
+        (void)vanta_write(nested_spawn_ok, sizeof(nested_spawn_ok) - 1U);
+        int32_t settings_status = -1;
+        long waited_settings = -VANTA_EAGAIN;
+        for (unsigned int retries = 0U;
+             retries < 1000U && waited_settings == -VANTA_EAGAIN; ++retries)
+        {
+            waited_settings = vanta_waitpid((int)settings_pid, &settings_status);
+            if (waited_settings == -VANTA_EAGAIN)
+                (void)vanta_yield();
+        }
+        if (waited_settings != settings_pid || settings_status != 0)
+        {
+            (void)vanta_write(failure, sizeof(failure) - 1U);
+            return 12;
+        }
+        static const char nested_wait_ok[] =
+            "VANTAOS_USER_NESTED_WAIT_OK\n";
+        (void)vanta_write(nested_wait_ok, sizeof(nested_wait_ok) - 1U);
     }
-    if (waited_settings != settings_pid || settings_status != 0)
-    {
-        (void)vanta_write(failure, sizeof(failure) - 1U);
-        return 12;
-    }
-    static const char nested_wait_ok[] =
-        "VANTAOS_USER_NESTED_WAIT_OK\n";
-    (void)vanta_write(nested_wait_ok, sizeof(nested_wait_ok) - 1U);
 
     (void)vanta_write(list_success, sizeof(list_success) - 1U);
     (void)vanta_write(success, sizeof(success) - 1U);

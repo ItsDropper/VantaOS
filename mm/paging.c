@@ -26,6 +26,8 @@
 #define PAGING_DIRECT_MAP_BASE 0xFFFF800000000000ULL
 
 static uint64_t kernel_pml4[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
+/* LA57 roots wrap the existing PML4 trees without changing their walkers. */
+static uint64_t kernel_pml5[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
 static uint64_t kernel_pdpt[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
 static uint64_t kernel_pd[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
 /* Sparse 2 MiB direct map for usable RAM above the 1 GiB identity window. */
@@ -51,6 +53,9 @@ static uint64_t mmio_pt[MMIO_PT_COUNT][PAGING_TABLE_ENTRIES]
 
 static uint64_t address_space_pml4[ADDRESS_SPACE_MAX][PAGING_TABLE_ENTRIES]
     __attribute__((aligned(4096)));
+static uint64_t address_space_pml5[ADDRESS_SPACE_MAX][PAGING_TABLE_ENTRIES]
+    __attribute__((aligned(4096)));
+static uint32_t paging_la57_enabled;
 
 static paging_address_space_t address_spaces[ADDRESS_SPACE_MAX];
 static paging_address_space_t kernel_address_space;
@@ -373,6 +378,12 @@ int paging_nx_available(void)
 
 void paging_initialize(const vanta_boot_info_t* boot_info)
 {
+    uint64_t cr4 = 0U;
+    __asm__ volatile ("mov %%cr4, %0" : "=r"(cr4));
+    paging_la57_enabled = (cr4 & (1ULL << 12U)) != 0U;
+    serial_write(paging_la57_enabled ?
+        "VANTAOS_PAGING_LA57_ENABLED\\n" :
+        "VANTAOS_PAGING_4LEVEL_ENABLED\\n");
     __atomic_store_n(&physical_address_limit,
                      paging_detect_physical_address_limit(),__ATOMIC_RELEASE);
     __atomic_store_n(&nx_enabled, paging_enable_nx() ? 1U : 0U,
@@ -380,6 +391,9 @@ void paging_initialize(const vanta_boot_info_t* boot_info)
     for (uint32_t i = 0; i < PAGING_TABLE_ENTRIES; i++)
     {
         kernel_pml4[i] = 0;
+        kernel_pml5[i] = 0;
+        for (uint32_t space = 0U; space < ADDRESS_SPACE_MAX; space++)
+            address_space_pml5[space][i] = 0U;
         kernel_pdpt[i] = 0;
         kernel_pd[i] = 0;
         direct_map_pdpt[i] = 0;
@@ -430,9 +444,18 @@ void paging_initialize(const vanta_boot_info_t* boot_info)
         map_high_region(high_pd, mmio_pt[t],
                         PAGING_MMIO_BASE + (uint64_t)t * PAGE_2M);
 
+    if (paging_la57_enabled)
+    {
+        uint64_t root_entry = (uint64_t)(uintptr_t)kernel_pml4 |
+                              PAGE_PRESENT | PAGE_WRITE;
+        /* Low identity/user region and high canonical kernel region. */
+        kernel_pml5[0] = root_entry;
+        kernel_pml5[511] = root_entry;
+    }
+
     kernel_address_space.directory = kernel_pml4;
-    kernel_address_space.directory_physical =
-        (uintptr_t)kernel_pml4;
+    kernel_address_space.directory_physical = paging_la57_enabled ?
+        (uintptr_t)kernel_pml5 : (uintptr_t)kernel_pml4;
     kernel_address_space.used = 1;
     kernel_address_space.active_cpu_mask = 0;
     kernel_address_space.pending_shootdowns = 0;
@@ -440,7 +463,8 @@ void paging_initialize(const vanta_boot_info_t* boot_info)
     for (uint32_t i = 0; i < ADDRESS_SPACE_MAX; i++)
     {
         address_spaces[i].directory = address_space_pml4[i];
-        address_spaces[i].directory_physical =
+        address_spaces[i].directory_physical = paging_la57_enabled ?
+            (uintptr_t)address_space_pml5[i] :
             (uintptr_t)address_space_pml4[i];
         address_spaces[i].used = 0;
         address_spaces[i].active_cpu_mask = 0;
@@ -771,6 +795,19 @@ paging_address_space_t* paging_create_address_space(void)
         /* Kernel mappings must survive while a syscall runs under this CR3. */
         pml4[0] = kernel_pml4[0];
         pml4[256] = kernel_pml4[256];
+        if (paging_la57_enabled)
+        {
+            uint64_t root_entry = (uint64_t)(uintptr_t)pml4 |
+                                  PAGE_PRESENT | PAGE_WRITE;
+            address_space_pml5[i][0] = root_entry;
+            address_space_pml5[i][511] = root_entry;
+            address_spaces[i].directory_physical =
+                (uintptr_t)address_space_pml5[i];
+        }
+        else
+        {
+            address_spaces[i].directory_physical = (uintptr_t)pml4;
+        }
         address_spaces[i].active_cpu_mask = 0;
         address_spaces[i].pending_shootdowns = 0;
         vm_space_init(&address_spaces[i].vm);

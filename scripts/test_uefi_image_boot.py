@@ -209,6 +209,19 @@ def run_profile(name: str, cpus: int, memory: str,
             time.sleep(1)
             output_text = debug_log.read_text(errors="replace")
             output_lines = [line.strip() for line in output_text.splitlines()]
+            paging_modes = [
+                marker for marker in (
+                    "VANTAOS_PAGING_4LEVEL_ENABLED",
+                    "VANTAOS_PAGING_LA57_ENABLED",
+                ) if marker in output_lines
+            ]
+            if len(paging_modes) != 1:
+                fail(f"expected exactly one paging mode marker, got {paging_modes}", *logs)
+            if not (
+                "VANTAOS_UEFI_GRAPHICS_READY" in output_lines or
+                "VANTAOS_UEFI_GRAPHICS_UNAVAILABLE_OPTIONAL" in output_lines
+            ):
+                fail("UEFI GOP availability was not reported", *logs)
             for marker in REQUIRED:
                 if marker not in output_lines:
                     fail(f"missing required standalone marker {marker}", *logs)

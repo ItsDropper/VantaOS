@@ -5,44 +5,96 @@
  * See the LICENSE file in the project root for the full license text.
  */
 
+/*
+ * Static position-independent UEFI kernel.
+ *
+ * All addresses in PT_LOAD are image-relative. The UEFI loader chooses the
+ * physical base, copies the segments, and applies R_X86_64_RELATIVE entries.
+ * Keep text/rodata and writable data in distinct load segments.
+ */
 ENTRY(uefi_kernel_entry)
+
+PHDRS
+{
+    text PT_LOAD FILEHDR PHDRS FLAGS(5);
+    data PT_LOAD FLAGS(6);
+    dynamic PT_DYNAMIC FLAGS(6);
+}
 
 SECTIONS
 {
-    /* OVMF may reserve the first 32 MiB for firmware and boot allocations. */
-    .multiboot 64M :
-    {
-        KEEP(*(.multiboot))
-    }
+    . = SIZEOF_HEADERS;
 
-    .text ALIGN(16) :
+    .text :
     {
         KEEP(*(.text.start))
         _kernel_text_start = .;
         *(.text)
         *(.text.*)
         _kernel_text_end = .;
-    }
+    } :text
 
     .rodata ALIGN(4K) :
     {
         *(.rodata)
         *(.rodata.*)
-    }
+    } :text
 
-    .data ALIGN(4K) :
+    . = ALIGN(4K);
+    .data :
     {
         *(.data)
         *(.data.*)
-    }
+    } :data
 
-    .bss ALIGN(4K) :
+    .dynsym : { *(.dynsym) } :data
+    .dynstr : { *(.dynstr) } :data
+    .hash : { *(.hash) } :data
+    .gnu.hash : { *(.gnu.hash) } :data
+
+    .dynamic :
+    {
+        *(.dynamic)
+    } :data :dynamic
+
+    .rela.dyn :
+    {
+        *(.rela.dyn)
+    } :data
+
+    .got :
+    {
+        *(.got)
+        *(.got.*)
+        *(.got.plt)
+    } :data
+
+    .init_array :
+    {
+        *(.init_array)
+        *(.init_array.*)
+    } :data
+
+    .fini_array :
+    {
+        *(.fini_array)
+        *(.fini_array.*)
+    } :data
+
+    .bss ALIGN(4K) (NOLOAD) :
     {
         *(COMMON)
         *(.bss)
         *(.bss.*)
-    }
+    } :data
 
     _end = .;
     end = .;
+
+    /DISCARD/ :
+    {
+        *(.comment)
+        *(.eh_frame)
+        *(.eh_frame_hdr)
+    }
 }

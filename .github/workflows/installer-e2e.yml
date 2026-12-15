@@ -5,6 +5,9 @@ on:
     paths:
       - "boot/uefi/setup.c"
       - "boot/uefi/loader.c"
+      - "arch/x86_64/boot/uefi_entry.asm"
+      - "arch/x86_64/isr.asm"
+      - "build/uefi-linker.ld"
       - "arch/x86_64/acpi.c"
       - "arch/x86_64/ap_trampoline.asm"
       - "arch/x86_64/smbios.c"

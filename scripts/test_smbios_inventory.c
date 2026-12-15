@@ -27,6 +27,16 @@ void serial_write_bytes(const char* data, size_t length)
     log_buffer[log_length] = '\0';
 }
 
+/* Host fixture: the test maps firmware tables at their physical test address. */
+uintptr_t paging_firmware_virtual_address(uint64_t physical_address,
+                                          uint64_t length)
+{
+    if (length == 0U || physical_address > UINT64_MAX - length ||
+        physical_address + length > 0x100000000ULL)
+        return 0U;
+    return (uintptr_t)physical_address;
+}
+
 static uint8_t checksum(const uint8_t* bytes, size_t length)
 {
     uint8_t sum = 0U;

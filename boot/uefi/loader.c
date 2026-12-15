@@ -580,23 +580,27 @@ static EFI_STATUS load_elf64(
             return EFI_UNSUPPORTED;
         }
 
-        int target_is_writable = 0;
+        /*
+         * Relative relocations may initialize function-pointer tables in
+         * read-only PT_LOAD sections. Apply them before kernel page protection.
+         */
+        int target_is_loaded = 0;
         if (relocation->r_offset <= UINT64_MAX - sizeof(UINT64))
         {
             UINT64 target_end = relocation->r_offset + sizeof(UINT64);
             for (UINTN segment = 0U; segment < header->e_phnum; segment++)
             {
                 const Elf64_Phdr* ph = &phdrs[segment];
-                if (ph->p_type == PT_LOAD && (ph->p_flags & PF_W) != 0U &&
+                if (ph->p_type == PT_LOAD &&
                     relocation->r_offset >= ph->p_vaddr &&
                     target_end <= ph->p_vaddr + ph->p_memsz)
                 {
-                    target_is_writable = 1;
+                    target_is_loaded = 1;
                     break;
                 }
             }
         }
-        if (!target_is_writable)
+        if (!target_is_loaded)
         {
             serial_write("VANTAOS_UEFI_ELF_RELOCATION_TARGET_FAIL\n");
             return EFI_LOAD_ERROR;

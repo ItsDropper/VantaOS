@@ -43,7 +43,7 @@ static uint64_t firmware_pd[2][PAGING_TABLE_ENTRIES]
 static uint64_t firmware_high_pd[PAGING_TABLE_ENTRIES]
     __attribute__((aligned(4096)));
 static uint64_t heap_pt[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
-/* Sixteen 4 KiB page tables cover separate 16 MiB scanout/backbuffer areas. */
+/* 128 page tables cover separate 128 MiB scanout and backbuffer windows. */
 #define GRAPHICS_PT_COUNT (PAGING_GRAPHICS_SIZE / PAGE_2M)
 static uint64_t graphics_pt[GRAPHICS_PT_COUNT][PAGING_TABLE_ENTRIES]
     __attribute__((aligned(4096)));

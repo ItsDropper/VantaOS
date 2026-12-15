@@ -34,5 +34,8 @@ uint64_t paging_detach_user_page_tables(paging_address_space_t* space);
  * mapping references. The tree is unreachable from any address space.
  */
 uint32_t paging_free_detached_user_tables(uint64_t pml4_entry);
+#ifdef VANTAOS_SELF_TEST
+int paging_selftest_address_space_lifecycle(void);
+#endif
 
 #endif

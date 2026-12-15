@@ -17,7 +17,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define ADDRESS_SPACE_MAX 32U
+#define ADDRESS_SPACE_MAX PAGING_ADDRESS_SPACE_MAX
 #define PAGE_2M 0x200000ULL
 #define PAGE_LARGE 0x080ULL
 #define PAGING_DIRECT_MAP_SIZE 0x1000000000ULL /* 64 GiB */
@@ -842,6 +842,89 @@ int paging_destroy_address_space_counted(
         *demand_frames_out = freed;
     return 1;
 }
+
+#ifdef VANTAOS_SELF_TEST
+/*
+ * Exercise the address-space pool at its real capacity and prove that an
+ * in-flight page-table operation pins the object against teardown.
+ *
+ * This lives in the paging subsystem so the test uses the same private
+ * lifetime/locking contract as production mapping operations.
+ */
+int paging_selftest_address_space_lifecycle(void)
+{
+    paging_address_space_t* spaces[PAGING_ADDRESS_SPACE_MAX] = {0};
+    uint32_t created = 0U;
+    int ok = 1;
+
+    for (; created < PAGING_ADDRESS_SPACE_MAX; created++)
+    {
+        spaces[created] = paging_create_address_space();
+        if (!spaces[created])
+        {
+            ok = 0;
+            break;
+        }
+    }
+
+    paging_address_space_t* overflow = paging_create_address_space();
+    if (created != PAGING_ADDRESS_SPACE_MAX || overflow != NULL)
+        ok = 0;
+
+    if (created != 0U)
+    {
+        uint64_t saved_flags = 0U;
+        if (!paging_space_lock_acquire(spaces[0], &saved_flags))
+            ok = 0;
+        else
+        {
+            if (paging_destroy_address_space(spaces[0]) ||
+                __atomic_load_n(&spaces[0]->active_operations,
+                                __ATOMIC_ACQUIRE) != 1U)
+                ok = 0;
+            paging_space_lock_release(spaces[0], saved_flags);
+            if (__atomic_load_n(&spaces[0]->active_operations,
+                                __ATOMIC_ACQUIRE) != 0U)
+                ok = 0;
+        }
+    }
+
+    if (overflow && !paging_destroy_address_space(overflow))
+        ok = 0;
+
+    for (uint32_t i = 0U; i < created; i++)
+    {
+        if (!paging_destroy_address_space(spaces[i]))
+        {
+            ok = 0;
+            continue;
+        }
+        if (__atomic_load_n(&spaces[i]->used, __ATOMIC_ACQUIRE) != 0 ||
+            __atomic_load_n(&spaces[i]->active_cpu_mask,
+                            __ATOMIC_ACQUIRE) != 0U ||
+            __atomic_load_n(&spaces[i]->active_operations,
+                            __ATOMIC_ACQUIRE) != 0U ||
+            __atomic_load_n(&spaces[i]->pending_shootdowns,
+                            __ATOMIC_ACQUIRE) != 0U)
+            ok = 0;
+    }
+
+    /* The first released slot must be reusable with clean lifecycle state. */
+    paging_address_space_t* reused = paging_create_address_space();
+    if (!reused)
+        ok = 0;
+    else
+    {
+        if (reused->active_cpu_mask != 0U ||
+            reused->active_operations != 0U ||
+            reused->pending_shootdowns != 0U ||
+            !paging_destroy_address_space(reused))
+            ok = 0;
+    }
+
+    return ok;
+}
+#endif
 
 static void paging_switch_address_space_locked(
     paging_address_space_t* address_space)

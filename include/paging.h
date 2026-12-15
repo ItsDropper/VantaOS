@@ -14,6 +14,8 @@
 #include "vanta_boot_info.h"
 
 #define PAGE_SIZE 4096U
+/* One slot per possible user process plus an in-flight image loader. */
+#define PAGING_ADDRESS_SPACE_MAX 128U
 #define PAGE_PRESENT 0x001U
 #define PAGE_WRITE   0x002U
 #define PAGE_USER    0x004U

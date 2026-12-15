@@ -15,6 +15,7 @@
 #include "spinlock.h"
 #include "user_mode_selftest.h"
 #include "../proc/process_internal.h"
+#include "../../mm/paging_internal.h"
 
 #ifdef VANTAOS_SELF_TEST
 static void spinlock_primitive_probe(void)
@@ -147,6 +148,14 @@ static void unpublished_image_cleanup_probe(void)
     serial_write(ok ?
         "VANTAOS_UNPUBLISHED_IMAGE_CLEANUP_OK\n" :
         "VANTAOS_UNPUBLISHED_IMAGE_CLEANUP_FAIL\n");
+}
+
+static void address_space_lifecycle_probe(void)
+{
+    int ok = paging_selftest_address_space_lifecycle();
+    serial_write(ok ?
+        "VANTAOS_ADDRESS_SPACE_LIFECYCLE_OK\\n" :
+        "VANTAOS_ADDRESS_SPACE_LIFECYCLE_FAIL\\n");
 }
 
 static void user_mapping_probe(void)
@@ -304,6 +313,7 @@ void kernel_platform_selftest(void)
     serial_write(tlb_shootdown_ok ?
         "VANTAOS_TLB_SHOOTDOWN_OK\n" :
         "VANTAOS_TLB_SHOOTDOWN_FAIL\n");
+    address_space_lifecycle_probe();
     user_mapping_probe();
     unpublished_image_cleanup_probe();
     storage_framework_selftest();

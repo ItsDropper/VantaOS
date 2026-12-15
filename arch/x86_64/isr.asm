@@ -1426,7 +1426,7 @@ EXCEPTION_NO_ERROR 29
 EXCEPTION_NO_ERROR 30
 EXCEPTION_NO_ERROR 31
 
-section .rodata
+section .data.rel.ro
 align 16
 global device_irq_stub_table
 device_irq_stub_table:

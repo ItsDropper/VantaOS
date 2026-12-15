@@ -4,6 +4,15 @@ on:
   pull_request:
     paths:
       - "boot/uefi/setup.c"
+      - "boot/uefi/loader.c"
+      - "arch/x86_64/acpi.c"
+      - "arch/x86_64/ap_trampoline.asm"
+      - "arch/x86_64/smbios.c"
+      - "kernel/smp.c"
+      - "kernel/graphics/**"
+      - "mm/paging.c"
+      - "include/paging.h"
+      - "scripts/test_uefi_image_boot.py"
       - "installer/**"
       - "include/vanta_installer_*.h"
       - "include/vanta_setup_config.h"
@@ -58,6 +67,29 @@ jobs:
           test -s VANTASETUP.EFI
           test -s BOOTX64.EFI
           test -s kernel-uefi.elf
+
+      - name: Build raw UEFI image and run strict OVMF compatibility matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          make uefi
+          code_firmware=""
+          vars_template=""
+          for suffix in "" "_4M"; do
+            code_candidate="/usr/share/OVMF/OVMF_CODE${suffix}.fd"
+            vars_candidate="/usr/share/OVMF/OVMF_VARS${suffix}.fd"
+            if [ -s "$code_candidate" ] && [ -s "$vars_candidate" ]; then
+              code_firmware="$code_candidate"
+              vars_template="$vars_candidate"
+              break
+            fi
+          done
+          if [ -z "$code_firmware" ]; then
+            code_firmware="$(find /usr/share -maxdepth 4 -name 'OVMF_CODE*.fd' -print -quit)"
+            vars_template="${code_firmware/OVMF_CODE/OVMF_VARS}"
+          fi
+          test -s "$code_firmware" && test -s "$vars_template"
+          python3 scripts/test_uefi_image_boot.py "$code_firmware" "$vars_template"
 
       - name: Install onto a disposable QEMU disk and verify deployed files
         shell: bash

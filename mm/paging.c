@@ -804,7 +804,9 @@ paging_address_space_t* paging_create_address_space(void)
         {
             uint64_t root_entry = (uint64_t)(uintptr_t)pml4 |
                                   PAGE_PRESENT | PAGE_WRITE;
-            address_space_pml5[i][0] = root_entry;
+            /* User VA lives under PML5[0]; propagate U/S at every level. */
+            address_space_pml5[i][0] = root_entry | PAGE_USER;
+            /* The upper canonical PML5 slot remains supervisor-only. */
             address_space_pml5[i][511] = root_entry;
             address_spaces[i].directory_physical =
                 (uintptr_t)address_space_pml5[i];

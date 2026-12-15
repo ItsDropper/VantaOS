@@ -250,7 +250,8 @@ static void paging_build_direct_map(const vanta_boot_info_t* boot_info)
     {
         const vanta_memory_region_t* region = &boot_info->memory_regions[i];
         if ((region->type != VANTA_MEMORY_USABLE &&
-             region->type != VANTA_MEMORY_BOOTLOADER_RECLAIMABLE) ||
+             region->type != VANTA_MEMORY_BOOTLOADER_RECLAIMABLE &&
+             region->type != VANTA_MEMORY_ACPI_RECLAIMABLE) ||
             region->length == 0U ||
             region->length > UINT64_MAX - region->base)
             continue;
@@ -382,8 +383,8 @@ void paging_initialize(const vanta_boot_info_t* boot_info)
     __asm__ volatile ("mov %%cr4, %0" : "=r"(cr4));
     paging_la57_enabled = (cr4 & (1ULL << 12U)) != 0U;
     serial_write(paging_la57_enabled ?
-        "VANTAOS_PAGING_LA57_ENABLED\\n" :
-        "VANTAOS_PAGING_4LEVEL_ENABLED\\n");
+        "VANTAOS_PAGING_LA57_ENABLED\n" :
+        "VANTAOS_PAGING_4LEVEL_ENABLED\n");
     __atomic_store_n(&physical_address_limit,
                      paging_detect_physical_address_limit(),__ATOMIC_RELEASE);
     __atomic_store_n(&nx_enabled, paging_enable_nx() ? 1U : 0U,
@@ -603,6 +604,10 @@ int paging_map_firmware_range(uint64_t physical_address, uint64_t length)
     if (end > paging_physical_address_limit())
         return 0;
 
+    /* High ACPI reclaimable RAM is exposed by the sparse direct map. */
+    if (physical_address >= four_gib)
+        return paging_direct_map_covers_range(physical_address, length);
+
     int alias_window = physical_address >= three_gib;
     if ((!alias_window &&
          (physical_address >= three_gib || end > three_gib)) ||
@@ -702,7 +707,7 @@ uintptr_t paging_firmware_virtual_address(uint64_t physical_address,
         return (uintptr_t)physical_address;
     if (physical_address < four_gib)
         return (uintptr_t)(four_gib + physical_address - three_gib);
-    return 0U;
+    return (uintptr_t)(PAGING_DIRECT_MAP_BASE + physical_address);
 }
 
 void paging_unmap_page(uintptr_t virtual_address)

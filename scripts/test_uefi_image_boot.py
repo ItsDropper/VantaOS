@@ -24,6 +24,7 @@ PROFILES = (
 )
 REQUIRED = (
     "VANTAOS_UEFI_LOADER_START",
+    "VANTAOS_UEFI_ELF_RELOCATIONS_APPLIED",
     "VANTAOS_UEFI_ELF_LOADED",
     "VANTAOS_UEFI_STORAGE_POLICY_READ_ONLY",
     "VANTAOS_UEFI_EXIT_BOOT_SERVICES_OK",
@@ -65,6 +66,7 @@ FORBIDDEN = (
 )
 ORDERED = (
     "VANTAOS_UEFI_LOADER_START",
+    "VANTAOS_UEFI_ELF_RELOCATIONS_APPLIED",
     "VANTAOS_UEFI_ELF_LOADED",
     "VANTAOS_UEFI_EXIT_BOOT_SERVICES_OK",
     "VANTAOS_UEFI_KERNEL_HANDOFF",
@@ -225,6 +227,23 @@ def run_profile(name: str, cpus: int, memory: str,
             for marker in REQUIRED:
                 if marker not in output_lines:
                     fail(f"missing required standalone marker {marker}", *logs)
+            import re
+            load_base_match = re.search(
+                r"^VANTAOS_UEFI_ELF_LOAD_BASE=([0-9A-Fa-f]{16})$",
+                output_text, re.MULTILINE
+            )
+            relocation_match = re.search(
+                r"^VANTAOS_UEFI_ELF_RELOCATION_COUNT=([0-9A-Fa-f]{16})$",
+                output_text, re.MULTILINE
+            )
+            if not load_base_match or not relocation_match:
+                fail("missing PIE load-base or relocation-count diagnostics", *logs)
+            load_base = int(load_base_match.group(1), 16)
+            relocation_count = int(relocation_match.group(1), 16)
+            if load_base == 0x04000000 or load_base >= 0x100000000:
+                fail(f"kernel was not loaded at a relocatable below-4-GiB address: {load_base:#x}", *logs)
+            if relocation_count == 0:
+                fail("UEFI kernel did not exercise any ELF relative relocations", *logs)
             if name == "above-4g-ram" and "VANTAOS_UEFI_USABLE_MEMORY_ABOVE_4G" not in output_lines:
                 fail("UEFI firmware did not expose a memory descriptor above 4 GiB", *logs)
             if name == "above-4g-ram" and "VANTAOS_PMM_HIGH_MEMORY_OK" not in output_lines:

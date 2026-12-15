@@ -348,7 +348,7 @@ int main(int argc, char** argv)
     {
         /*
          * A bounded low-memory boot may legitimately lack room for another
-         * full ELF image. Treat that as a handled resource limit, not as a
+         * full ELF image. Treat -ENOMEM as a handled resource limit, not as a
          * child-process crash; the parent still verifies our exit status.
          */
         static const char spawn_oom_handled[] =

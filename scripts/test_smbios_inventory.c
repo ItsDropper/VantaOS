@@ -100,6 +100,40 @@ int main(void)
     assert(strstr(log_buffer, "product=IdeaPad 530S") != NULL);
     assert(strstr(log_buffer, "DO_NOT_LOG_THIS_SERIAL") == NULL);
 
+    /* Firmware tables above the 1 GiB identity window must use the mapper. */
+    const uintptr_t high_table_address = 0x50000000U;
+    uint8_t* high_table = mmap((void*)high_table_address, 0x10000U,
+                               PROT_READ | PROT_WRITE,
+                               MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE,
+                               -1, 0);
+    if (high_table == MAP_FAILED)
+    {
+        perror("mmap high SMBIOS test table");
+        return 1;
+    }
+    memcpy(high_table, table, offset);
+    entry[24] = (uint8_t)high_table_address;
+    entry[25] = (uint8_t)(high_table_address >> 8U);
+    entry[26] = (uint8_t)(high_table_address >> 16U);
+    entry[27] = (uint8_t)(high_table_address >> 24U);
+    entry[21] = checksum(entry + 16U, 15U);
+    entry[4] = 0U;
+    entry[4] = checksum(entry, 31U);
+    log_length = 0U;
+    log_buffer[0] = '\\0';
+    smbios_inventory_initialize();
+    assert(strstr(log_buffer, "product=IdeaPad 530S") != NULL);
+    assert(munmap(high_table, 0x10000U) == 0);
+
+    /* Restore the low table address for the remaining malformed-input cases. */
+    entry[24] = (uint8_t)table_address;
+    entry[25] = (uint8_t)(table_address >> 8U);
+    entry[26] = (uint8_t)(table_address >> 16U);
+    entry[27] = (uint8_t)(table_address >> 24U);
+    entry[21] = checksum(entry + 16U, 15U);
+    entry[4] = 0U;
+    entry[4] = checksum(entry, 31U);
+
     /* Invalid string indexes must stop at this structure's double-NUL. */
     log_length = 0U;
     log_buffer[0] = '\0';

@@ -83,8 +83,12 @@ static int firmware_pointer_range(const void* pointer, uint64_t length)
     const uint64_t alias_base = 0x100000000ULL;
     const uint64_t alias_end = 0x140000000ULL;
     const uint64_t physical_alias_base = 0xC0000000ULL;
+    const uint64_t direct_map_base = 0xFFFF800000000000ULL;
+    const uint64_t direct_map_end = direct_map_base + 0x1000000000ULL;
     if (address >= alias_base && address < alias_end)
         address = physical_alias_base + (address - alias_base);
+    else if (address >= direct_map_base && address < direct_map_end)
+        address -= direct_map_base;
     return physical_range(address, length);
 }
 

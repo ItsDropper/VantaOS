@@ -93,6 +93,11 @@ SECTIONS
     _end = .;
     end = .;
 
+    /* Preserve common kernel diagnostics and stack-bound checks on UEFI. */
+    _start = uefi_kernel_entry;
+    stack_bottom = uefi_stack_bottom;
+    stack_top = uefi_stack_top;
+
     /DISCARD/ :
     {
         *(.comment)

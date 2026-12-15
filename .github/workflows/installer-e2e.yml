@@ -56,6 +56,13 @@ jobs:
             qemu-system-x86 gnu-efi ovmf gdisk socat xvfb imagemagick \
             tesseract-ocr python3
 
+      - name: Test SMBIOS firmware mapping above 1 GiB
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            scripts/test_smbios_inventory.c arch/x86_64/smbios.c \
+            -o /tmp/vantaos-smbios-inventory-test
+          /tmp/vantaos-smbios-inventory-test
+
       - name: Build the kernel, UEFI setup app, and disposable installer media
         run: |
           set -euo pipefail

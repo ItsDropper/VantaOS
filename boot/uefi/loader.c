@@ -16,11 +16,12 @@
 
 #define UEFI_KERNEL_PATH L"\\EFI\\VANTA\\KERNEL.ELF"
 #define UEFI_MAX_KERNEL_SIZE (64U * 1024U * 1024U)
-#define UEFI_MAX_MEMORY_MAP_SIZE (256U * 1024U)
+#define UEFI_INITIAL_MEMORY_MAP_SIZE (256U * 1024U)
+#define UEFI_MAX_MEMORY_MAP_SIZE (16U * 1024U * 1024U)
 #define UEFI_MEMORY_DESCRIPTOR_VERSION 1U
 #define UEFI_MAX_PHYSICAL_ADDRESS 0x100000000ULL
-#define UEFI_MAX_FRAMEBUFFER_SPAN (16ULL * 1024ULL * 1024ULL)
-#define UEFI_MAX_FRAMEBUFFER_PAGES 4096U
+#define UEFI_MAX_FRAMEBUFFER_SPAN (128ULL * 1024ULL * 1024ULL)
+#define UEFI_MAX_FRAMEBUFFER_PAGES 32768U
 
 static void port_out8(UINT16 port, UINT8 value)
 {
@@ -491,6 +492,33 @@ static EFI_STATUS load_elf64(
     return EFI_SUCCESS;
 }
 
+static int pixel_mask_layout(UINT32 mask, UINT8* position, UINT8* size)
+{
+    if (mask == 0U || !position || !size)
+        return 0;
+
+    UINT8 shift = 0U;
+    while (shift < 32U && ((mask >> shift) & 1U) == 0U)
+        shift++;
+    if (shift >= 32U)
+        return 0;
+
+    UINT32 remaining = mask >> shift;
+    UINT8 bits = 0U;
+    while ((remaining & 1U) != 0U)
+    {
+        bits++;
+        remaining >>= 1U;
+    }
+    if (remaining != 0U || bits == 0U || bits > 8U ||
+        (UINT32)shift + bits > 32U)
+        return 0;
+
+    *position = shift;
+    *size = bits;
+    return 1;
+}
+
 static EFI_STATUS collect_graphics(
     vanta_boot_info_t* boot_info,
     UINT64* framebuffer_size
@@ -507,10 +535,39 @@ static EFI_STATUS collect_graphics(
     if (gop->Mode->FrameBufferBase == 0 ||
         info->HorizontalResolution == 0 ||
         info->VerticalResolution == 0 ||
-        info->PixelsPerScanLine < info->HorizontalResolution ||
-        (info->PixelFormat != PixelRedGreenBlueReserved8BitPerColor &&
-         info->PixelFormat != PixelBlueGreenRedReserved8BitPerColor))
+        info->PixelsPerScanLine < info->HorizontalResolution)
         return EFI_UNSUPPORTED;
+
+    UINT8 red_position = 0U, green_position = 0U, blue_position = 0U;
+    UINT8 red_size = 0U, green_size = 0U, blue_size = 0U;
+    if (info->PixelFormat == PixelRedGreenBlueReserved8BitPerColor)
+    {
+        red_position = 0U; green_position = 8U; blue_position = 16U;
+        red_size = 8U; green_size = 8U; blue_size = 8U;
+    }
+    else if (info->PixelFormat == PixelBlueGreenRedReserved8BitPerColor)
+    {
+        blue_position = 0U; green_position = 8U; red_position = 16U;
+        red_size = 8U; green_size = 8U; blue_size = 8U;
+    }
+    else if (info->PixelFormat == PixelBitMask)
+    {
+        UINT32 red = info->PixelInformation.RedMask;
+        UINT32 green = info->PixelInformation.GreenMask;
+        UINT32 blue = info->PixelInformation.BlueMask;
+        UINT32 reserved = info->PixelInformation.ReservedMask;
+        if ((red & green) != 0U || (red & blue) != 0U ||
+            (green & blue) != 0U || ((red | green | blue) & reserved) != 0U ||
+            !pixel_mask_layout(red, &red_position, &red_size) ||
+            !pixel_mask_layout(green, &green_position, &green_size) ||
+            !pixel_mask_layout(blue, &blue_position, &blue_size))
+            return EFI_UNSUPPORTED;
+    }
+    else
+    {
+        /* PixelBltOnly has no directly addressable scanout buffer. */
+        return EFI_UNSUPPORTED;
+    }
 
     UINT64 pitch = (UINT64)info->PixelsPerScanLine * 4ULL;
     graphics_framebuffer_layout_t layout;
@@ -531,22 +588,12 @@ static EFI_STATUS collect_graphics(
     boot_info->framebuffer.bits_per_pixel = 32U;
     boot_info->framebuffer.type = 1U;
 
-    if (info->PixelFormat == PixelRedGreenBlueReserved8BitPerColor)
-    {
-        boot_info->framebuffer.red_position = 0U;
-        boot_info->framebuffer.green_position = 8U;
-        boot_info->framebuffer.blue_position = 16U;
-    }
-    else
-    {
-        boot_info->framebuffer.blue_position = 0U;
-        boot_info->framebuffer.green_position = 8U;
-        boot_info->framebuffer.red_position = 16U;
-    }
-
-    boot_info->framebuffer.red_mask_size = 8U;
-    boot_info->framebuffer.green_mask_size = 8U;
-    boot_info->framebuffer.blue_mask_size = 8U;
+    boot_info->framebuffer.red_position = red_position;
+    boot_info->framebuffer.green_position = green_position;
+    boot_info->framebuffer.blue_position = blue_position;
+    boot_info->framebuffer.red_mask_size = red_size;
+    boot_info->framebuffer.green_mask_size = green_size;
+    boot_info->framebuffer.blue_mask_size = blue_size;
     boot_info->flags |= VANTA_BOOT_FLAG_FRAMEBUFFER_VALID;
     *framebuffer_size = bytes;
     return EFI_SUCCESS;
@@ -593,6 +640,8 @@ static EFI_STATUS refresh_memory_map(
         BS->GetMemoryMap, 5, map_size, map_buffer, map_key,
         &descriptor_size, &descriptor_version
     );
+    if (status == EFI_BUFFER_TOO_SMALL)
+        return status;
     if (EFI_ERROR(status) ||
         descriptor_version != UEFI_MEMORY_DESCRIPTOR_VERSION ||
         descriptor_size < sizeof(EFI_MEMORY_DESCRIPTOR) ||
@@ -716,10 +765,12 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE* system_tab
     status = collect_graphics(boot_info, &framebuffer_size);
     if (EFI_ERROR(status))
     {
-        uefi_call_wrapper(BS->FreePool, 1, kernel_file);
-        serial_write("VANTAOS_UEFI_GRAPHICS_UNAVAILABLE_FAIL\n");
-        serial_write("VANTAOS_UEFI_LOADER_FAIL\n");
-        return status;
+        /* A missing direct GOP framebuffer must not prevent a headless boot. */
+        serial_write("VANTAOS_UEFI_GRAPHICS_UNAVAILABLE_OPTIONAL\n");
+    }
+    else
+    {
+        serial_write("VANTAOS_UEFI_GRAPHICS_READY\n");
     }
     collect_acpi(boot_info);
 
@@ -741,7 +792,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE* system_tab
     serial_write("VANTAOS_UEFI_ELF_LOADED\n");
 
     void* map_buffer = NULL;
-    UINTN map_capacity = UEFI_MAX_MEMORY_MAP_SIZE;
+    UINTN map_capacity = UEFI_INITIAL_MEMORY_MAP_SIZE;
     status = uefi_call_wrapper(
         BS->AllocatePool, 3, EfiLoaderData, map_capacity, &map_buffer
     );
@@ -752,15 +803,41 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE* system_tab
         return EFI_OUT_OF_RESOURCES;
     }
 
-    /* GetMemoryMap and ExitBootServices are retried without allocating memory. */
+    /*
+     * Firmware can expose unusually fragmented maps. Grow the scratch buffer
+     * before ExitBootServices; after a successful map read, no allocations
+     * occur between GetMemoryMap and ExitBootServices.
+     */
     int exited = 0;
-    for (UINTN attempt = 0; attempt < 3U; attempt++)
+    for (UINTN attempt = 0; attempt < 6U; attempt++)
     {
         UINTN map_size = 0;
         UINTN map_key = 0;
         status = refresh_memory_map(
             boot_info, map_buffer, &map_size, map_capacity, &map_key
         );
+        if (status == EFI_BUFFER_TOO_SMALL)
+        {
+            if (map_size > UEFI_MAX_MEMORY_MAP_SIZE - UEFI_INITIAL_MEMORY_MAP_SIZE)
+            {
+                serial_write("VANTAOS_UEFI_MEMORY_MAP_CAPACITY_FAIL\n");
+                break;
+            }
+            UINTN new_capacity = map_size + UEFI_INITIAL_MEMORY_MAP_SIZE;
+            void* new_buffer = NULL;
+            status = uefi_call_wrapper(
+                BS->AllocatePool, 3, EfiLoaderData, new_capacity, &new_buffer
+            );
+            if (EFI_ERROR(status) || !new_buffer)
+            {
+                serial_write("VANTAOS_UEFI_MEMORY_MAP_RESIZE_ALLOC_FAIL\n");
+                break;
+            }
+            uefi_call_wrapper(BS->FreePool, 1, map_buffer);
+            map_buffer = new_buffer;
+            map_capacity = new_capacity;
+            continue;
+        }
         if (EFI_ERROR(status))
             break;
 

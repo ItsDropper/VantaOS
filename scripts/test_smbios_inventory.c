@@ -120,7 +120,7 @@ int main(void)
     entry[4] = 0U;
     entry[4] = checksum(entry, 31U);
     log_length = 0U;
-    log_buffer[0] = '\\0';
+    log_buffer[0] = '\0';
     smbios_inventory_initialize();
     assert(strstr(log_buffer, "product=IdeaPad 530S") != NULL);
     assert(munmap(high_table, 0x10000U) == 0);

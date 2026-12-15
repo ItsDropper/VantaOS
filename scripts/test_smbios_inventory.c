@@ -116,6 +116,7 @@ int main(void)
     entry[25] = (uint8_t)(high_table_address >> 8U);
     entry[26] = (uint8_t)(high_table_address >> 16U);
     entry[27] = (uint8_t)(high_table_address >> 24U);
+    entry[21] = 0U;
     entry[21] = checksum(entry + 16U, 15U);
     entry[4] = 0U;
     entry[4] = checksum(entry, 31U);
@@ -130,6 +131,7 @@ int main(void)
     entry[25] = (uint8_t)(table_address >> 8U);
     entry[26] = (uint8_t)(table_address >> 16U);
     entry[27] = (uint8_t)(table_address >> 24U);
+    entry[21] = 0U;
     entry[21] = checksum(entry + 16U, 15U);
     entry[4] = 0U;
     entry[4] = checksum(entry, 31U);

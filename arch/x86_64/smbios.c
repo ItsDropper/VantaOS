@@ -7,13 +7,14 @@
 
 #include "serial.h"
 #include "smbios.h"
+#include "paging.h"
 
 #include <stddef.h>
 #include <stdint.h>
 
 #define SMBIOS_SCAN_START 0xF0000U
 #define SMBIOS_SCAN_END   0x100000U
-#define SMBIOS_TABLE_LIMIT 0x40000000ULL
+#define SMBIOS_TABLE_LIMIT 0x100000000ULL
 #define SMBIOS_MAX_TABLE_SIZE (1024U * 1024U)
 
 typedef struct __attribute__((packed))
@@ -315,7 +316,14 @@ void smbios_inventory_initialize(void)
     write_u32(location.minor);
     serial_write(location.is_3x ? " format=3.x\n" : " format=2.x\n");
 
-    const uint8_t* table = (const uint8_t*)(uintptr_t)location.table_address;
+    uintptr_t mapped_table = paging_firmware_virtual_address(
+        location.table_address, location.table_length);
+    if (mapped_table == 0U)
+    {
+        serial_write("VANTAOS_HW_SMBIOS_TABLE_UNMAPPED\n");
+        return;
+    }
+    const uint8_t* table = (const uint8_t*)mapped_table;
     uint32_t offset = 0U;
     uint32_t structures = 0U;
     uint32_t memory_mib = 0U;

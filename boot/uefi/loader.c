@@ -20,6 +20,8 @@
 #define UEFI_MAX_MEMORY_MAP_SIZE (16U * 1024U * 1024U)
 #define UEFI_MEMORY_DESCRIPTOR_VERSION 1U
 #define UEFI_MAX_PHYSICAL_ADDRESS 0x100000000ULL
+/* The permanent kernel page tables identity-map only the first 1 GiB. */
+#define UEFI_MAX_KERNEL_PHYSICAL_ADDRESS 0x40000000ULL
 #define UEFI_MAX_FRAMEBUFFER_SPAN (128ULL * 1024ULL * 1024ULL)
 #define UEFI_MAX_FRAMEBUFFER_PAGES 32768U
 
@@ -417,7 +419,7 @@ static EFI_STATUS load_elf64(
         }
 
         UINT64 segment_end = ph->p_vaddr + ph->p_memsz;
-        if (segment_end > UEFI_MAX_PHYSICAL_ADDRESS)
+        if (segment_end > UEFI_MAX_KERNEL_PHYSICAL_ADDRESS)
         {
             serial_write("VANTAOS_UEFI_ELF_SEGMENT_ABOVE_LIMIT_FAIL\n");
             return EFI_UNSUPPORTED;
@@ -464,7 +466,7 @@ static EFI_STATUS load_elf64(
 
     if (load_segment_count == 0U || !dynamic_phdr ||
         image_start == UINT64_MAX || image_end <= image_start ||
-        image_end - image_start > UEFI_MAX_PHYSICAL_ADDRESS ||
+        image_end - image_start > UEFI_MAX_KERNEL_PHYSICAL_ADDRESS ||
         !entry_is_executable)
     {
         serial_write("VANTAOS_UEFI_ELF_IMAGE_RANGE_FAIL\n");
@@ -613,11 +615,11 @@ static EFI_STATUS load_elf64(
         return EFI_OUT_OF_RESOURCES;
 
     /*
-     * Allocate the entire image below 4 GiB because the temporary UEFI entry
-     * page tables identity-map the first 4 GiB. AllocateMaxAddress lets
+     * Allocate below 1 GiB because the permanent kernel page tables retain
+     * identity mappings only for the first 1 GiB. AllocateMaxAddress lets
      * firmware choose a free range instead of requiring a fixed link address.
      */
-    EFI_PHYSICAL_ADDRESS allocation = UEFI_MAX_PHYSICAL_ADDRESS - 1U;
+    EFI_PHYSICAL_ADDRESS allocation = UEFI_MAX_KERNEL_PHYSICAL_ADDRESS - 1U;
     EFI_STATUS status = uefi_call_wrapper(
         BS->AllocatePages, 4, AllocateMaxAddress, EfiLoaderCode, pages,
         &allocation
@@ -632,7 +634,7 @@ static EFI_STATUS load_elf64(
     }
 
     if (allocation < image_start ||
-        allocation > UEFI_MAX_PHYSICAL_ADDRESS - image_bytes)
+        allocation > UEFI_MAX_KERNEL_PHYSICAL_ADDRESS - image_bytes)
     {
         uefi_call_wrapper(BS->FreePages, 2, allocation, pages);
         serial_write("VANTAOS_UEFI_ELF_LOAD_BIAS_RANGE_FAIL\n");

@@ -194,9 +194,8 @@ static int find_entrypoint(smbios_location_t* location)
                           15U) != 0U ||
                 entry->table_length == 0U ||
                 entry->table_address == 0U ||
-                entry->table_address >= SMBIOS_TABLE_LIMIT ||
-                entry->table_length >
-                    SMBIOS_TABLE_LIMIT - entry->table_address ||
+                (uint64_t)entry->table_address + entry->table_length >
+                    SMBIOS_TABLE_LIMIT ||
                 entry->structure_count == 0U)
                 continue;
 

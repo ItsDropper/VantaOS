@@ -37,6 +37,7 @@ typedef struct
     volatile uint64_t cr3;
     volatile uint64_t entry;
     volatile uint64_t stack_top;
+    volatile uint32_t la57_enabled;
 } ap_startup_mailbox_t;
 
 extern uint8_t ap_trampoline_blob_start[];
@@ -360,6 +361,9 @@ static int start_secondary_cpus(const acpi_platform_info_t* info)
         (ap_startup_mailbox_t*)(uintptr_t)AP_MAILBOX_PHYSICAL;
     mailbox->cr3 = paging_get_kernel_address_space()->directory_physical;
     mailbox->entry = (uintptr_t)&smp_ap_entry;
+    uint64_t bsp_cr4 = 0U;
+    __asm__ volatile ("mov %%cr4, %0" : "=r"(bsp_cr4));
+    mailbox->la57_enabled = (bsp_cr4 & (1ULL << 12U)) != 0U ? 1U : 0U;
 
     uint32_t bsp_id = apic_get_bsp_id();
     if (find_cpu_index(info, bsp_id) < 0)

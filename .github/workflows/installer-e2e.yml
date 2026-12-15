@@ -80,6 +80,13 @@ jobs:
         run: |
           set -euo pipefail
           make uefi
+          readelf -h kernel-uefi.elf | grep -Eq 'Type:[[:space:]]+DYN'
+          readelf -lW kernel-uefi.elf | grep -q 'DYNAMIC'
+          readelf -rW kernel-uefi.elf | grep -q 'R_X86_64_RELATIVE'
+          if readelf -dW kernel-uefi.elf | grep -q 'NEEDED'; then
+            echo "UEFI kernel PIE unexpectedly depends on a dynamic library" >&2
+            exit 1
+          fi
           code_firmware=""
           vars_template=""
           for suffix in "" "_4M"; do

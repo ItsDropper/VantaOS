@@ -45,6 +45,8 @@ SECTIONS
     {
         *(.data)
         *(.data.*)
+        *(.data.rel.ro)
+        *(.data.rel.ro.*)
     } :data
 
     .dynsym : { *(.dynsym) } :data

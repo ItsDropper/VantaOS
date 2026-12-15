@@ -30,7 +30,7 @@ static uint64_t kernel_pml4[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)))
 static uint64_t kernel_pml5[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
 static uint64_t kernel_pdpt[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
 static uint64_t kernel_pd[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
-/* Sparse 2 MiB direct map for usable RAM above the 1 GiB identity window. */
+/* Sparse 2 MiB direct map for usable and ACPI-reclaimable RAM above 1 GiB. */
 static uint64_t direct_map_pdpt[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
 static uint64_t direct_map_pd[PAGING_DIRECT_MAP_PD_COUNT][PAGING_TABLE_ENTRIES]
     __attribute__((aligned(4096)));
@@ -216,8 +216,8 @@ uint64_t paging_physical_address_limit(void)
 
 /*
  * Build a cacheable direct map only for complete 2 MiB chunks explicitly
- * described as usable or bootloader-reclaimable RAM. Reserved/MMIO holes are
- * intentionally absent: mapping them with WB cache attributes would be unsafe.
+ * described as usable, bootloader-reclaimable, or ACPI-reclaimable RAM.
+ * Reserved/MMIO holes stay absent because mapping them WB would be unsafe.
  * The first GiB keeps its existing identity map for early boot compatibility.
  */
 static void paging_build_direct_map(const vanta_boot_info_t* boot_info)

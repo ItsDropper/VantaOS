@@ -12,7 +12,7 @@
 #include <stdint.h>
 #include "graphics.h"
 
-#define GRAPHICS_MAX_PAGES 4096U
+#define GRAPHICS_MAX_PAGES 32768U
 #define GRAPHICS_VIRTUAL_BASE 0xD0000000U
 #define CURSOR_SAVE_SIZE 20
 

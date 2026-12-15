@@ -58,6 +58,13 @@ The separate [anti-cheat and Windows game compatibility plan](ANTI_CHEAT_COMPATI
 - [ ] Add file-backed lazy loading (needs a retained page cache), file-backed `mmap`, `mprotect`/`mremap`, and memory-pressure policy. Swapping and copy-on-write remain out of scope.
 - [ ] Exercise page-fault handling on real hardware; nothing here is hardware-verified.
 
+### M3.5 — Address-space capacity and process lifetime hardening (in progress)
+- [x] Size the address-space pool for the maximum process table plus an in-flight ELF loader (128 roots).
+- [ ] Add a kernel self-test that exhausts the address-space pool, rejects the next allocation, verifies operation pins prevent teardown, and confirms released slots are reusable.
+- [ ] Require nested ring-3 spawn and wait completion in the QEMU regression matrix; report missing-image, rejected-image, and allocation-failure outcomes separately.
+- [ ] Pass the complete GRUB 1/2/4-vCPU and UEFI/OVMF regression matrix before marking memory/process lifecycle hardening verified.
+- [ ] Keep real-hardware page-fault and SMP stress results explicitly separate from emulator evidence.
+
 ### M4 — User mode and syscall boundary (early execution path implemented)
 - [x] Enter ring 3 from a loaded static ELF64 `ET_EXEC` image.
 - [x] Build a bounded initial stack with `argc`, `argv`, empty `envp`, and an `AT_NULL` terminator.

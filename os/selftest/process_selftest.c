@@ -772,14 +772,26 @@ void os_selftest_initialize(void)
 
 int os_selftest_start_gui_wait_probe(void)
 {
+    /*
+     * Initialize shared probe state before publishing a runnable coordinator.
+     * On a single CPU, a timer interrupt may schedule the new process before
+     * process_create_kernel() returns; resetting phase afterward can erase its
+     * transition to the sleeping state and lose the desktop's wake injection.
+     */
+    __atomic_store_n(&gui_wait_probe_coordinator_done, 0U,
+                     __ATOMIC_RELEASE);
+    __atomic_store_n(&gui_wait_probe_phase, 0U, __ATOMIC_RELEASE);
+    __atomic_store_n(&gui_wait_probe_window, 0U, __ATOMIC_RELEASE);
+    __atomic_store_n(&gui_wait_probe_event_injected, 0U, __ATOMIC_RELEASE);
+    __atomic_store_n(&gui_wait_probe_injection_failed, 0U, __ATOMIC_RELEASE);
+    __atomic_store_n(&gui_wait_probe_coordinator_pid, 0U,
+                     __ATOMIC_RELEASE);
+
     int pid = process_create_kernel("gui-wait-coordinator",
                                     process_current_pid(),
                                     gui_wait_probe_coordinator_entry);
     if (pid <= 0)
         return 0;
-    __atomic_store_n(&gui_wait_probe_coordinator_done, 0U,
-                     __ATOMIC_RELEASE);
-    __atomic_store_n(&gui_wait_probe_phase, 0U, __ATOMIC_RELEASE);
     __atomic_store_n(&gui_wait_probe_coordinator_pid, (uint32_t)pid,
                      __ATOMIC_RELEASE);
     return 1;

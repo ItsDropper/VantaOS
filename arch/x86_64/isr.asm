@@ -1594,7 +1594,11 @@ device_irq_stub_table:
 global ap_trampoline_blob_start
 global ap_trampoline_blob_end
 ap_trampoline_blob_start:
+%ifdef VANTAOS_UEFI_PIE
+    incbin "build/uefi/arch/x86_64/ap_trampoline.bin"
+%else
     incbin "build/obj/arch/x86_64/ap_trampoline.bin"
+%endif
 ap_trampoline_blob_end:
 
 section .note.GNU-stack noalloc noexec nowrite progbits

@@ -347,11 +347,11 @@ int main(int argc, char** argv)
     if (settings_pid <= 0)
     {
         static const char spawn_not_found[] =
-            "VANTAOS_USER_NESTED_SPAWN_NOT_FOUND\\n";
+            "VANTAOS_USER_NESTED_SPAWN_NOT_FOUND\n";
         static const char spawn_rejected[] =
-            "VANTAOS_USER_NESTED_SPAWN_REJECTED\\n";
+            "VANTAOS_USER_NESTED_SPAWN_REJECTED\n";
         static const char spawn_oom[] =
-            "VANTAOS_USER_NESTED_SPAWN_OOM\\n";
+            "VANTAOS_USER_NESTED_SPAWN_OOM\n";
         if (settings_pid == -2)
             (void)vanta_write(spawn_not_found, sizeof(spawn_not_found) - 1U);
         else if (settings_pid == -12)
@@ -362,7 +362,7 @@ int main(int argc, char** argv)
         return 11;
     }
     static const char nested_spawn_ok[] =
-        "VANTAOS_USER_NESTED_SPAWN_OK\\n";
+        "VANTAOS_USER_NESTED_SPAWN_OK\n";
     (void)vanta_write(nested_spawn_ok, sizeof(nested_spawn_ok) - 1U);
     int32_t settings_status = -1;
     long waited_settings = -VANTA_EAGAIN;
@@ -379,7 +379,7 @@ int main(int argc, char** argv)
         return 12;
     }
     static const char nested_wait_ok[] =
-        "VANTAOS_USER_NESTED_WAIT_OK\\n";
+        "VANTAOS_USER_NESTED_WAIT_OK\n";
     (void)vanta_write(nested_wait_ok, sizeof(nested_wait_ok) - 1U);
 
     (void)vanta_write(list_success, sizeof(list_success) - 1U);

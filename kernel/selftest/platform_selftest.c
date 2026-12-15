@@ -154,8 +154,8 @@ static void address_space_lifecycle_probe(void)
 {
     int ok = paging_selftest_address_space_lifecycle();
     serial_write(ok ?
-        "VANTAOS_ADDRESS_SPACE_LIFECYCLE_OK\\n" :
-        "VANTAOS_ADDRESS_SPACE_LIFECYCLE_FAIL\\n");
+        "VANTAOS_ADDRESS_SPACE_LIFECYCLE_OK\n" :
+        "VANTAOS_ADDRESS_SPACE_LIFECYCLE_FAIL\n");
 }
 
 static void user_mapping_probe(void)

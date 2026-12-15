@@ -240,8 +240,8 @@ def run_profile(name: str, cpus: int, memory: str,
                 fail("missing PIE load-base or relocation-count diagnostics", *logs)
             load_base = int(load_base_match.group(1), 16)
             relocation_count = int(relocation_match.group(1), 16)
-            if load_base == 0x04000000 or load_base >= 0x100000000:
-                fail(f"kernel was not loaded at a relocatable below-4-GiB address: {load_base:#x}", *logs)
+            if load_base == 0x04000000 or load_base >= 0x40000000:
+                fail(f"kernel was not loaded at a relocatable below-1-GiB address: {load_base:#x}", *logs)
             if relocation_count == 0:
                 fail("UEFI kernel did not exercise any ELF relative relocations", *logs)
             if name == "above-4g-ram" and "VANTAOS_UEFI_USABLE_MEMORY_ABOVE_4G" not in output_lines:

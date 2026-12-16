@@ -16,11 +16,14 @@
 
 #define UEFI_KERNEL_PATH L"\\EFI\\VANTA\\KERNEL.ELF"
 #define UEFI_MAX_KERNEL_SIZE (64U * 1024U * 1024U)
-#define UEFI_MAX_MEMORY_MAP_SIZE (256U * 1024U)
+#define UEFI_INITIAL_MEMORY_MAP_SIZE (256U * 1024U)
+#define UEFI_MAX_MEMORY_MAP_SIZE (16U * 1024U * 1024U)
 #define UEFI_MEMORY_DESCRIPTOR_VERSION 1U
 #define UEFI_MAX_PHYSICAL_ADDRESS 0x100000000ULL
-#define UEFI_MAX_FRAMEBUFFER_SPAN (16ULL * 1024ULL * 1024ULL)
-#define UEFI_MAX_FRAMEBUFFER_PAGES 4096U
+/* The permanent kernel page tables identity-map only the first 1 GiB. */
+#define UEFI_MAX_KERNEL_PHYSICAL_ADDRESS 0x40000000ULL
+#define UEFI_MAX_FRAMEBUFFER_SPAN (128ULL * 1024ULL * 1024ULL)
+#define UEFI_MAX_FRAMEBUFFER_PAGES 32768U
 
 static void port_out8(UINT16 port, UINT8 value)
 {
@@ -343,7 +346,9 @@ static EFI_STATUS load_elf64(
     UINT64* out_entry
 )
 {
-    if (!file || file_size < sizeof(Elf64_Ehdr)) {
+    if (!file || !out_image_start || !out_image_end || !out_entry ||
+        file_size < sizeof(Elf64_Ehdr))
+    {
         serial_write("VANTAOS_UEFI_ELF_HEADER_SIZE_FAIL\n");
         return EFI_LOAD_ERROR;
     }
@@ -356,11 +361,12 @@ static EFI_STATUS load_elf64(
         header->e_ident[EI_CLASS] != ELFCLASS64 ||
         header->e_ident[EI_DATA] != ELFDATA2LSB ||
         header->e_version != EV_CURRENT ||
-        header->e_type != ET_EXEC ||
+        header->e_type != ET_DYN ||
         header->e_machine != EM_X86_64 ||
         header->e_ehsize != sizeof(Elf64_Ehdr) ||
         header->e_phentsize != sizeof(Elf64_Phdr) ||
-        header->e_phnum == 0 || header->e_phnum > 128U) {
+        header->e_phnum == 0U || header->e_phnum > 128U)
+    {
         serial_write("VANTAOS_UEFI_ELF_HEADER_INVALID_FAIL\n");
         return EFI_LOAD_ERROR;
     }
@@ -368,7 +374,8 @@ static EFI_STATUS load_elf64(
     if (header->e_phoff > file_size ||
         (UINT64)header->e_phnum >
             (UINT64)(file_size - (UINTN)header->e_phoff) /
-                sizeof(Elf64_Phdr)) {
+                sizeof(Elf64_Phdr))
+    {
         serial_write("VANTAOS_UEFI_ELF_PROGRAM_TABLE_FAIL\n");
         return EFI_LOAD_ERROR;
     }
@@ -376,119 +383,332 @@ static EFI_STATUS load_elf64(
     const Elf64_Phdr* phdrs =
         (const Elf64_Phdr*)(file + (UINTN)header->e_phoff);
     UINT64 image_start = UINT64_MAX;
-    UINT64 image_end = 0;
+    UINT64 image_end = 0U;
     int entry_is_executable = 0;
+    const Elf64_Phdr* dynamic_phdr = NULL;
+    UINTN load_segment_count = 0U;
 
-    for (UINTN i = 0; i < header->e_phnum; i++)
+    for (UINTN i = 0U; i < header->e_phnum; i++)
     {
         const Elf64_Phdr* ph = &phdrs[i];
+        if (ph->p_type == PT_DYNAMIC)
+        {
+            if (dynamic_phdr || ph->p_filesz == 0U ||
+                ph->p_filesz > ph->p_memsz ||
+                ph->p_offset > file_size ||
+                ph->p_filesz > file_size - (UINTN)ph->p_offset ||
+                (ph->p_filesz % sizeof(Elf64_Dyn)) != 0U)
+            {
+                serial_write("VANTAOS_UEFI_ELF_DYNAMIC_SEGMENT_FAIL\n");
+                return EFI_LOAD_ERROR;
+            }
+            dynamic_phdr = ph;
+            continue;
+        }
         if (ph->p_type != PT_LOAD)
             continue;
 
-        if (ph->p_memsz == 0 || ph->p_filesz > ph->p_memsz ||
+        load_segment_count++;
+        if (ph->p_memsz == 0U || ph->p_filesz > ph->p_memsz ||
             ph->p_offset > file_size ||
             ph->p_filesz > file_size - (UINTN)ph->p_offset ||
-            ph->p_paddr != ph->p_vaddr ||
-            ph->p_paddr < 0x100000ULL ||
-            ph->p_memsz > UINT64_MAX - ph->p_paddr) {
+            ph->p_vaddr > UINT64_MAX - ph->p_memsz)
+        {
             serial_write("VANTAOS_UEFI_ELF_SEGMENT_INVALID_FAIL\n");
             return EFI_LOAD_ERROR;
         }
 
-        UINT64 segment_end = ph->p_paddr + ph->p_memsz;
-        if (segment_end > UEFI_MAX_PHYSICAL_ADDRESS) {
+        UINT64 segment_end = ph->p_vaddr + ph->p_memsz;
+        if (segment_end > UEFI_MAX_KERNEL_PHYSICAL_ADDRESS)
+        {
             serial_write("VANTAOS_UEFI_ELF_SEGMENT_ABOVE_LIMIT_FAIL\n");
             return EFI_UNSUPPORTED;
         }
 
-        /* PT_LOAD destinations must not alias one another. */
-        for (UINTN previous = 0; previous < i; previous++)
+        for (UINTN previous = 0U; previous < i; previous++)
         {
             const Elf64_Phdr* other = &phdrs[previous];
-            if (other->p_type != PT_LOAD || other->p_memsz == 0)
+            if (other->p_type != PT_LOAD || other->p_memsz == 0U)
                 continue;
-
-            UINT64 other_end = other->p_paddr + other->p_memsz;
-            if (ph->p_paddr < other_end && other->p_paddr < segment_end) {
+            UINT64 other_end = other->p_vaddr + other->p_memsz;
+            if (ph->p_vaddr < other_end && other->p_vaddr < segment_end)
+            {
                 serial_write("VANTAOS_UEFI_ELF_SEGMENT_OVERLAP_FAIL\n");
                 return EFI_LOAD_ERROR;
             }
         }
 
         if (ph->p_align > 1U &&
-            ((ph->p_align & (ph->p_align - 1U)) != 0 ||
-             (ph->p_vaddr % ph->p_align) != (ph->p_offset % ph->p_align))) {
+            ((ph->p_align & (ph->p_align - 1U)) != 0U ||
+             (ph->p_vaddr % ph->p_align) != (ph->p_offset % ph->p_align)))
+        {
             serial_write("VANTAOS_UEFI_ELF_ALIGNMENT_FAIL\n");
             return EFI_LOAD_ERROR;
         }
 
-        UINT64 segment_page_start = align_down_page(ph->p_paddr);
-        UINT64 segment_page_end;
-        if (!align_up_page(segment_end, &segment_page_end)) {
+        UINT64 segment_page_start = align_down_page(ph->p_vaddr);
+        UINT64 segment_page_end = 0U;
+        if (!align_up_page(segment_end, &segment_page_end))
+        {
             serial_write("VANTAOS_UEFI_ELF_SEGMENT_ALIGN_OVERFLOW_FAIL\n");
             return EFI_LOAD_ERROR;
         }
-
         if (segment_page_start < image_start)
             image_start = segment_page_start;
         if (segment_page_end > image_end)
             image_end = segment_page_end;
 
-        if ((ph->p_flags & PF_X) &&
+        if ((ph->p_flags & PF_X) != 0U &&
             header->e_entry >= ph->p_vaddr &&
             header->e_entry < segment_end)
             entry_is_executable = 1;
     }
 
-    if (image_start == UINT64_MAX || image_end <= image_start ||
-        image_end > UEFI_MAX_PHYSICAL_ADDRESS || !entry_is_executable) {
+    if (load_segment_count == 0U || !dynamic_phdr ||
+        image_start == UINT64_MAX || image_end <= image_start ||
+        image_end - image_start > UEFI_MAX_KERNEL_PHYSICAL_ADDRESS ||
+        !entry_is_executable)
+    {
         serial_write("VANTAOS_UEFI_ELF_IMAGE_RANGE_FAIL\n");
         return EFI_LOAD_ERROR;
     }
 
+    /*
+     * This is a static PIE, not a general-purpose dynamic executable. Accept
+     * only RELA relative relocations and reject dependencies/PLT relocations.
+     */
+    UINT64 rela_vaddr = 0U;
+    UINT64 rela_size = 0U;
+    UINT64 rela_entry_size = 0U;
+    int have_rela = 0;
+    int have_rela_size = 0;
+    int have_rela_entry_size = 0;
+    int dynamic_terminated = 0;
+    const Elf64_Dyn* dynamic_entries =
+        (const Elf64_Dyn*)(file + (UINTN)dynamic_phdr->p_offset);
+    UINTN dynamic_count =
+        (UINTN)(dynamic_phdr->p_filesz / sizeof(Elf64_Dyn));
+
+    for (UINTN i = 0U; i < dynamic_count; i++)
+    {
+        const Elf64_Dyn* item = &dynamic_entries[i];
+        if (item->d_tag == DT_NULL)
+        {
+            dynamic_terminated = 1;
+            break;
+        }
+        switch (item->d_tag)
+        {
+            case DT_RELA:
+                if (have_rela)
+                    return EFI_LOAD_ERROR;
+                rela_vaddr = item->d_un.d_ptr;
+                have_rela = 1;
+                break;
+            case DT_RELASZ:
+                if (have_rela_size)
+                    return EFI_LOAD_ERROR;
+                rela_size = item->d_un.d_val;
+                have_rela_size = 1;
+                break;
+            case DT_RELAENT:
+                if (have_rela_entry_size)
+                    return EFI_LOAD_ERROR;
+                rela_entry_size = item->d_un.d_val;
+                have_rela_entry_size = 1;
+                break;
+            case DT_NEEDED:
+            case DT_REL:
+            case DT_RELSZ:
+            case DT_RELENT:
+            case DT_JMPREL:
+            case DT_TEXTREL:
+                serial_write("VANTAOS_UEFI_ELF_UNSUPPORTED_DYNAMIC_TAG_FAIL\n");
+                return EFI_UNSUPPORTED;
+            default:
+                break;
+        }
+    }
+
+    if (!dynamic_terminated ||
+        !have_rela || !have_rela_size || !have_rela_entry_size ||
+        rela_entry_size != sizeof(Elf64_Rela) ||
+        rela_size == 0U || (rela_size % sizeof(Elf64_Rela)) != 0U)
+    {
+        serial_write("VANTAOS_UEFI_ELF_RELA_METADATA_FAIL\n");
+        return EFI_LOAD_ERROR;
+    }
+
+    UINT64 rela_file_offset = 0U;
+    int rela_table_is_file_backed = 0;
+    if (rela_vaddr > UINT64_MAX - rela_size)
+        return EFI_LOAD_ERROR;
+    UINT64 rela_end = rela_vaddr + rela_size;
+    for (UINTN i = 0U; i < header->e_phnum; i++)
+    {
+        const Elf64_Phdr* ph = &phdrs[i];
+        if (ph->p_type != PT_LOAD || rela_vaddr < ph->p_vaddr ||
+            rela_end < rela_vaddr)
+            continue;
+        UINT64 offset_in_segment = rela_vaddr - ph->p_vaddr;
+        if (offset_in_segment <= ph->p_filesz &&
+            rela_size <= ph->p_filesz - offset_in_segment &&
+            ph->p_offset <= UINT64_MAX - offset_in_segment)
+        {
+            rela_file_offset = ph->p_offset + offset_in_segment;
+            rela_table_is_file_backed = 1;
+            break;
+        }
+    }
+    if (!rela_table_is_file_backed ||
+        rela_file_offset > file_size ||
+        rela_size > file_size - (UINTN)rela_file_offset)
+    {
+        serial_write("VANTAOS_UEFI_ELF_RELA_RANGE_FAIL\n");
+        return EFI_LOAD_ERROR;
+    }
+
+    const Elf64_Rela* relocations =
+        (const Elf64_Rela*)(file + (UINTN)rela_file_offset);
+    UINTN relocation_count = (UINTN)(rela_size / sizeof(Elf64_Rela));
+    for (UINTN i = 0U; i < relocation_count; i++)
+    {
+        const Elf64_Rela* relocation = &relocations[i];
+        if (ELF64_R_TYPE(relocation->r_info) != R_X86_64_RELATIVE ||
+            ELF64_R_SYM(relocation->r_info) != 0U ||
+            relocation->r_addend < 0)
+        {
+            serial_write("VANTAOS_UEFI_ELF_RELOCATION_TYPE_FAIL\n");
+            return EFI_UNSUPPORTED;
+        }
+
+        /*
+         * Relative relocations may initialize function-pointer tables in
+         * read-only PT_LOAD sections. Apply them before kernel page protection.
+         */
+        int target_is_loaded = 0;
+        if (relocation->r_offset <= UINT64_MAX - sizeof(UINT64))
+        {
+            UINT64 target_end = relocation->r_offset + sizeof(UINT64);
+            for (UINTN segment = 0U; segment < header->e_phnum; segment++)
+            {
+                const Elf64_Phdr* ph = &phdrs[segment];
+                if (ph->p_type == PT_LOAD &&
+                    relocation->r_offset >= ph->p_vaddr &&
+                    target_end <= ph->p_vaddr + ph->p_memsz)
+                {
+                    target_is_loaded = 1;
+                    break;
+                }
+            }
+        }
+        if (!target_is_loaded)
+        {
+            serial_write("VANTAOS_UEFI_ELF_RELOCATION_TARGET_FAIL\n");
+            return EFI_LOAD_ERROR;
+        }
+    }
+
     UINT64 image_bytes = image_end - image_start;
     UINTN pages = (UINTN)(image_bytes / EFI_PAGE_SIZE);
-    EFI_PHYSICAL_ADDRESS allocation = image_start;
+    if (pages == 0U || (UINT64)pages != image_bytes / EFI_PAGE_SIZE)
+        return EFI_OUT_OF_RESOURCES;
+
     /*
-     * The kernel entry point is executed directly after ExitBootServices.
-     * Request loader-code memory so firmware does not classify the image
-     * as non-executable loader data (which can fault on the first fetch).
+     * Allocate below 1 GiB because the permanent kernel page tables retain
+     * identity mappings only for the first 1 GiB. AllocateMaxAddress lets
+     * firmware choose a free range instead of requiring a fixed link address.
      */
+    EFI_PHYSICAL_ADDRESS allocation = UEFI_MAX_KERNEL_PHYSICAL_ADDRESS - 1U;
     EFI_STATUS status = uefi_call_wrapper(
-        BS->AllocatePages, 4, AllocateAddress, EfiLoaderCode, pages,
+        BS->AllocatePages, 4, AllocateMaxAddress, EfiLoaderCode, pages,
         &allocation
     );
-    if (EFI_ERROR(status) || allocation != image_start) {
+    if (EFI_ERROR(status))
+    {
         serial_write("VANTAOS_UEFI_ELF_PAGE_ALLOCATION_FAIL\n");
         serial_write("VANTAOS_UEFI_ELF_ALLOC_STATUS=");
         serial_write_hex64((UINT64)status);
-        serial_write("\nVANTAOS_UEFI_ELF_ALLOC_RANGE=");
-        serial_write_hex64(image_start);
-        serial_write("-");
-        serial_write_hex64(image_end);
         serial_write("\n");
         return EFI_OUT_OF_RESOURCES;
     }
 
-    zero_bytes((void*)(UINTN)image_start, (UINTN)image_bytes);
+    if (allocation < image_start ||
+        allocation > UEFI_MAX_KERNEL_PHYSICAL_ADDRESS - image_bytes)
+    {
+        uefi_call_wrapper(BS->FreePages, 2, allocation, pages);
+        serial_write("VANTAOS_UEFI_ELF_LOAD_BIAS_RANGE_FAIL\n");
+        return EFI_LOAD_ERROR;
+    }
+    UINT64 load_bias = allocation - image_start;
 
-    for (UINTN i = 0; i < header->e_phnum; i++)
+    zero_bytes((void*)(UINTN)allocation, (UINTN)image_bytes);
+    for (UINTN i = 0U; i < header->e_phnum; i++)
     {
         const Elf64_Phdr* ph = &phdrs[i];
-        if (ph->p_type != PT_LOAD || ph->p_filesz == 0)
+        if (ph->p_type != PT_LOAD || ph->p_filesz == 0U)
             continue;
-
+        UINT64 destination = load_bias + ph->p_vaddr;
         copy_bytes(
-            (void*)(UINTN)ph->p_paddr,
+            (void*)(UINTN)destination,
             (const void*)(file + (UINTN)ph->p_offset),
             (UINTN)ph->p_filesz
         );
     }
 
-    *out_image_start = image_start;
-    *out_image_end = image_end;
-    *out_entry = header->e_entry;
+    for (UINTN i = 0U; i < relocation_count; i++)
+    {
+        const Elf64_Rela* relocation = &relocations[i];
+        UINT64 addend = (UINT64)relocation->r_addend;
+        if (addend > UINT64_MAX - load_bias ||
+            relocation->r_offset > UINT64_MAX - load_bias)
+        {
+            uefi_call_wrapper(BS->FreePages, 2, allocation, pages);
+            serial_write("VANTAOS_UEFI_ELF_RELOCATION_OVERFLOW_FAIL\n");
+            return EFI_LOAD_ERROR;
+        }
+        UINT64* target =
+            (UINT64*)(UINTN)(load_bias + relocation->r_offset);
+        *target = load_bias + addend;
+    }
+
+    *out_image_start = allocation;
+    *out_image_end = allocation + image_bytes;
+    *out_entry = load_bias + header->e_entry;
+
+    serial_write("VANTAOS_UEFI_ELF_LOAD_BASE=");
+    serial_write_hex64(allocation);
+    serial_write("\nVANTAOS_UEFI_ELF_RELOCATIONS_APPLIED=");
+    serial_write_hex64((UINT64)relocation_count);
+    serial_write("\n");
     return EFI_SUCCESS;
+}
+
+static int pixel_mask_layout(UINT32 mask, UINT8* position, UINT8* size)
+{
+    if (mask == 0U || !position || !size)
+        return 0;
+
+    UINT8 shift = 0U;
+    while (shift < 32U && ((mask >> shift) & 1U) == 0U)
+        shift++;
+    if (shift >= 32U)
+        return 0;
+
+    UINT32 remaining = mask >> shift;
+    UINT8 bits = 0U;
+    while ((remaining & 1U) != 0U)
+    {
+        bits++;
+        remaining >>= 1U;
+    }
+    if (remaining != 0U || bits == 0U || bits > 8U ||
+        (UINT32)shift + bits > 32U)
+        return 0;
+
+    *position = shift;
+    *size = bits;
+    return 1;
 }
 
 static EFI_STATUS collect_graphics(
@@ -507,10 +727,39 @@ static EFI_STATUS collect_graphics(
     if (gop->Mode->FrameBufferBase == 0 ||
         info->HorizontalResolution == 0 ||
         info->VerticalResolution == 0 ||
-        info->PixelsPerScanLine < info->HorizontalResolution ||
-        (info->PixelFormat != PixelRedGreenBlueReserved8BitPerColor &&
-         info->PixelFormat != PixelBlueGreenRedReserved8BitPerColor))
+        info->PixelsPerScanLine < info->HorizontalResolution)
         return EFI_UNSUPPORTED;
+
+    UINT8 red_position = 0U, green_position = 0U, blue_position = 0U;
+    UINT8 red_size = 0U, green_size = 0U, blue_size = 0U;
+    if (info->PixelFormat == PixelRedGreenBlueReserved8BitPerColor)
+    {
+        red_position = 0U; green_position = 8U; blue_position = 16U;
+        red_size = 8U; green_size = 8U; blue_size = 8U;
+    }
+    else if (info->PixelFormat == PixelBlueGreenRedReserved8BitPerColor)
+    {
+        blue_position = 0U; green_position = 8U; red_position = 16U;
+        red_size = 8U; green_size = 8U; blue_size = 8U;
+    }
+    else if (info->PixelFormat == PixelBitMask)
+    {
+        UINT32 red = info->PixelInformation.RedMask;
+        UINT32 green = info->PixelInformation.GreenMask;
+        UINT32 blue = info->PixelInformation.BlueMask;
+        UINT32 reserved = info->PixelInformation.ReservedMask;
+        if ((red & green) != 0U || (red & blue) != 0U ||
+            (green & blue) != 0U || ((red | green | blue) & reserved) != 0U ||
+            !pixel_mask_layout(red, &red_position, &red_size) ||
+            !pixel_mask_layout(green, &green_position, &green_size) ||
+            !pixel_mask_layout(blue, &blue_position, &blue_size))
+            return EFI_UNSUPPORTED;
+    }
+    else
+    {
+        /* PixelBltOnly has no directly addressable scanout buffer. */
+        return EFI_UNSUPPORTED;
+    }
 
     UINT64 pitch = (UINT64)info->PixelsPerScanLine * 4ULL;
     graphics_framebuffer_layout_t layout;
@@ -531,22 +780,12 @@ static EFI_STATUS collect_graphics(
     boot_info->framebuffer.bits_per_pixel = 32U;
     boot_info->framebuffer.type = 1U;
 
-    if (info->PixelFormat == PixelRedGreenBlueReserved8BitPerColor)
-    {
-        boot_info->framebuffer.red_position = 0U;
-        boot_info->framebuffer.green_position = 8U;
-        boot_info->framebuffer.blue_position = 16U;
-    }
-    else
-    {
-        boot_info->framebuffer.blue_position = 0U;
-        boot_info->framebuffer.green_position = 8U;
-        boot_info->framebuffer.red_position = 16U;
-    }
-
-    boot_info->framebuffer.red_mask_size = 8U;
-    boot_info->framebuffer.green_mask_size = 8U;
-    boot_info->framebuffer.blue_mask_size = 8U;
+    boot_info->framebuffer.red_position = red_position;
+    boot_info->framebuffer.green_position = green_position;
+    boot_info->framebuffer.blue_position = blue_position;
+    boot_info->framebuffer.red_mask_size = red_size;
+    boot_info->framebuffer.green_mask_size = green_size;
+    boot_info->framebuffer.blue_mask_size = blue_size;
     boot_info->flags |= VANTA_BOOT_FLAG_FRAMEBUFFER_VALID;
     *framebuffer_size = bytes;
     return EFI_SUCCESS;
@@ -593,6 +832,8 @@ static EFI_STATUS refresh_memory_map(
         BS->GetMemoryMap, 5, map_size, map_buffer, map_key,
         &descriptor_size, &descriptor_version
     );
+    if (status == EFI_BUFFER_TOO_SMALL)
+        return status;
     if (EFI_ERROR(status) ||
         descriptor_version != UEFI_MEMORY_DESCRIPTOR_VERSION ||
         descriptor_size < sizeof(EFI_MEMORY_DESCRIPTOR) ||
@@ -716,10 +957,12 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE* system_tab
     status = collect_graphics(boot_info, &framebuffer_size);
     if (EFI_ERROR(status))
     {
-        uefi_call_wrapper(BS->FreePool, 1, kernel_file);
-        serial_write("VANTAOS_UEFI_GRAPHICS_UNAVAILABLE_FAIL\n");
-        serial_write("VANTAOS_UEFI_LOADER_FAIL\n");
-        return status;
+        /* A missing direct GOP framebuffer must not prevent a headless boot. */
+        serial_write("VANTAOS_UEFI_GRAPHICS_UNAVAILABLE_OPTIONAL\n");
+    }
+    else
+    {
+        serial_write("VANTAOS_UEFI_GRAPHICS_READY\n");
     }
     collect_acpi(boot_info);
 
@@ -741,7 +984,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE* system_tab
     serial_write("VANTAOS_UEFI_ELF_LOADED\n");
 
     void* map_buffer = NULL;
-    UINTN map_capacity = UEFI_MAX_MEMORY_MAP_SIZE;
+    UINTN map_capacity = UEFI_INITIAL_MEMORY_MAP_SIZE;
     status = uefi_call_wrapper(
         BS->AllocatePool, 3, EfiLoaderData, map_capacity, &map_buffer
     );
@@ -752,15 +995,41 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE* system_tab
         return EFI_OUT_OF_RESOURCES;
     }
 
-    /* GetMemoryMap and ExitBootServices are retried without allocating memory. */
+    /*
+     * Firmware can expose unusually fragmented maps. Grow the scratch buffer
+     * before ExitBootServices; after a successful map read, no allocations
+     * occur between GetMemoryMap and ExitBootServices.
+     */
     int exited = 0;
-    for (UINTN attempt = 0; attempt < 3U; attempt++)
+    for (UINTN attempt = 0; attempt < 6U; attempt++)
     {
         UINTN map_size = 0;
         UINTN map_key = 0;
         status = refresh_memory_map(
             boot_info, map_buffer, &map_size, map_capacity, &map_key
         );
+        if (status == EFI_BUFFER_TOO_SMALL)
+        {
+            if (map_size > UEFI_MAX_MEMORY_MAP_SIZE - UEFI_INITIAL_MEMORY_MAP_SIZE)
+            {
+                serial_write("VANTAOS_UEFI_MEMORY_MAP_CAPACITY_FAIL\n");
+                break;
+            }
+            UINTN new_capacity = map_size + UEFI_INITIAL_MEMORY_MAP_SIZE;
+            void* new_buffer = NULL;
+            status = uefi_call_wrapper(
+                BS->AllocatePool, 3, EfiLoaderData, new_capacity, &new_buffer
+            );
+            if (EFI_ERROR(status) || !new_buffer)
+            {
+                serial_write("VANTAOS_UEFI_MEMORY_MAP_RESIZE_ALLOC_FAIL\n");
+                break;
+            }
+            uefi_call_wrapper(BS->FreePool, 1, map_buffer);
+            map_buffer = new_buffer;
+            map_capacity = new_capacity;
+            continue;
+        }
         if (EFI_ERROR(status))
             break;
 

@@ -1426,8 +1426,7 @@ EXCEPTION_NO_ERROR 29
 EXCEPTION_NO_ERROR 30
 EXCEPTION_NO_ERROR 31
 
-section .rodata
-align 16
+section .data.rel.ro progbits alloc write align=16
 global device_irq_stub_table
 device_irq_stub_table:
     dq device_irq_64_stub
@@ -1594,7 +1593,11 @@ device_irq_stub_table:
 global ap_trampoline_blob_start
 global ap_trampoline_blob_end
 ap_trampoline_blob_start:
+%ifdef VANTAOS_UEFI_PIE
+    incbin "build/uefi/arch/x86_64/ap_trampoline.bin"
+%else
     incbin "build/obj/arch/x86_64/ap_trampoline.bin"
+%endif
 ap_trampoline_blob_end:
 
 section .note.GNU-stack noalloc noexec nowrite progbits

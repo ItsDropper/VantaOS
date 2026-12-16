@@ -4,7 +4,7 @@
 ; See the LICENSE file in the project root for the full license text.
 
 ; Position-dependent AP startup trampoline copied to physical 0x8000.
-; Mailbox at physical 0x7000: CR3 (qword), entry (qword), stack top (qword).
+; Mailbox at 0x7000: CR3, entry, stack top (qwords), LA57 flag (dword).
 bits 16
 org 0x8000
 
@@ -32,6 +32,11 @@ ap_protected_entry:
 
     mov eax, cr4
     or eax, (1 << 5)
+    cmp dword [0x7018], 0
+    je .paging_levels_ready
+    ; LA57 must be enabled before loading the five-level CR3 and setting CR0.PG.
+    or eax, (1 << 12)
+.paging_levels_ready:
     mov cr4, eax
 
     mov eax, [0x7000]

@@ -4,6 +4,18 @@ on:
   pull_request:
     paths:
       - "boot/uefi/setup.c"
+      - "boot/uefi/loader.c"
+      - "arch/x86_64/boot/uefi_entry.asm"
+      - "arch/x86_64/isr.asm"
+      - "build/uefi-linker.ld"
+      - "arch/x86_64/acpi.c"
+      - "arch/x86_64/ap_trampoline.asm"
+      - "arch/x86_64/smbios.c"
+      - "kernel/smp.c"
+      - "kernel/graphics/**"
+      - "mm/paging.c"
+      - "include/paging.h"
+      - "scripts/test_uefi_image_boot.py"
       - "installer/**"
       - "include/vanta_installer_*.h"
       - "include/vanta_setup_config.h"
@@ -47,6 +59,13 @@ jobs:
             qemu-system-x86 gnu-efi ovmf gdisk socat xvfb imagemagick \
             tesseract-ocr python3
 
+      - name: Test SMBIOS firmware mapping above 1 GiB
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            scripts/test_smbios_inventory.c arch/x86_64/smbios.c \
+            -o /tmp/vantaos-smbios-inventory-test
+          /tmp/vantaos-smbios-inventory-test
+
       - name: Build the kernel, UEFI setup app, and disposable installer media
         run: |
           set -euo pipefail
@@ -58,6 +77,39 @@ jobs:
           test -s VANTASETUP.EFI
           test -s BOOTX64.EFI
           test -s kernel-uefi.elf
+
+      - name: Build raw UEFI image and run strict OVMF compatibility matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          # build.sh already produced a release UEFI object tree; make does not
+          # track changed compiler flags, so force a clean diagnostic rebuild.
+          rm -rf build/uefi kernel-uefi.elf VantaOS-UEFI.img
+          VANTAOS_PMM_HIGH_MEMORY_TEST=1 make uefi
+          readelf -h kernel-uefi.elf | grep -Eq 'Type:[[:space:]]+DYN'
+          readelf -lW kernel-uefi.elf | grep -q 'DYNAMIC'
+          readelf -rW kernel-uefi.elf | grep -q 'R_X86_64_RELATIVE'
+          if readelf -dW kernel-uefi.elf | grep -q 'NEEDED'; then
+            echo "UEFI kernel PIE unexpectedly depends on a dynamic library" >&2
+            exit 1
+          fi
+          code_firmware=""
+          vars_template=""
+          for suffix in "" "_4M"; do
+            code_candidate="/usr/share/OVMF/OVMF_CODE${suffix}.fd"
+            vars_candidate="/usr/share/OVMF/OVMF_VARS${suffix}.fd"
+            if [ -s "$code_candidate" ] && [ -s "$vars_candidate" ]; then
+              code_firmware="$code_candidate"
+              vars_template="$vars_candidate"
+              break
+            fi
+          done
+          if [ -z "$code_firmware" ]; then
+            code_firmware="$(find /usr/share -maxdepth 4 -name 'OVMF_CODE*.fd' -print -quit)"
+            vars_template="${code_firmware/OVMF_CODE/OVMF_VARS}"
+          fi
+          test -s "$code_firmware" && test -s "$vars_template"
+          python3 scripts/test_uefi_image_boot.py "$code_firmware" "$vars_template"
 
       - name: Install onto a disposable QEMU disk and verify deployed files
         shell: bash

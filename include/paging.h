@@ -23,7 +23,7 @@
 
 /* Persistent uncached scanout and transient device-MMIO virtual windows. */
 #define PAGING_GRAPHICS_BASE 0xD0000000ULL
-#define PAGING_GRAPHICS_SCANOUT_SIZE (16ULL * 1024ULL * 1024ULL)
+#define PAGING_GRAPHICS_SCANOUT_SIZE (128ULL * 1024ULL * 1024ULL)
 #define PAGING_GRAPHICS_SIZE (2ULL * PAGING_GRAPHICS_SCANOUT_SIZE)
 
 /* Shared virtual window for uncached device MMIO mappings. */

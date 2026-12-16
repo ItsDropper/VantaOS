@@ -115,6 +115,8 @@ uefi_pd3:
     resq 512
 
 align 16
+global uefi_stack_bottom
+global uefi_stack_top
 uefi_stack_bottom:
     resb 65536
 uefi_stack_top:

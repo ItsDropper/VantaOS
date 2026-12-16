@@ -63,12 +63,25 @@ OBJECTS     := $(patsubst %.asm,$(OBJDIR)/%.o,$(ASM_SOURCES)) \
                $(patsubst %.c,$(OBJDIR)/%.o,$(C_SOURCES))
 DEPFILES    := $(OBJECTS:.o=.d)
 
+# The UEFI image is a separate static PIE. Keep the GRUB/Multiboot objects
+# non-PIE and unchanged; the 32-bit Multiboot entry is not part of this image.
+UEFI_ASM_SOURCES := $(filter-out arch/x86_64/boot/boot.asm,$(ASM_SOURCES))
+UEFI_OBJECTS := $(patsubst %.asm,$(UEFI_OBJDIR)/%.o,$(UEFI_ASM_SOURCES)) \
+                $(patsubst %.c,$(UEFI_OBJDIR)/%.o,$(C_SOURCES))
+UEFI_DEPFILES := $(UEFI_OBJECTS:.o=.d)
+UEFI_CFLAGS := $(filter-out -fno-pie,$(CFLAGS)) -fpie \
+               -fno-asynchronous-unwind-tables -fno-unwind-tables
+UEFI_ASFLAGS := $(ASFLAGS) -D VANTAOS_UEFI_PIE=1
+
 .PHONY: all clean list-sources uefi setup
 all: kernel.bin
 
-# A separate ELF entry keeps the existing Multiboot/GRUB image untouched.
-kernel-uefi.elf: $(OBJECTS) build/uefi-linker.ld
-	$(LD) -m elf_x86_64 --no-warn-rwx-segments -T build/uefi-linker.ld -e uefi_kernel_entry $(OBJECTS) -o $@
+# A separately compiled static PIE lets the UEFI loader choose any free
+# physical range below the early identity-map ceiling.
+kernel-uefi.elf: $(UEFI_OBJECTS) build/uefi-linker.ld
+	$(LD) -m elf_x86_64 -pie --no-dynamic-linker -Bsymbolic \
+		-z max-page-size=0x1000 --no-warn-rwx-segments \
+		-T build/uefi-linker.ld -e uefi_kernel_entry $(UEFI_OBJECTS) -o $@
 
 $(UEFI_OBJDIR)/loader.o: boot/uefi/loader.c include/vanta_boot_info.h include/graphics_framebuffer.h
 	@test -n "$(EFI_CRT)" -a -n "$(EFI_LDSCRIPT)" || (echo "gnu-efi is required (install gnu-efi)."; exit 1)
@@ -182,7 +195,12 @@ $(OBJDIR)/arch/x86_64/ap_trampoline.bin: arch/x86_64/ap_trampoline.asm
 	@mkdir -p $(@D)
 	$(AS) -f bin $< -o $@
 
+$(UEFI_OBJDIR)/arch/x86_64/ap_trampoline.bin: arch/x86_64/ap_trampoline.asm
+	@mkdir -p $(@D)
+	$(AS) -f bin $< -o $@
+
 $(OBJDIR)/arch/x86_64/isr.o: $(OBJDIR)/arch/x86_64/ap_trampoline.bin
+$(UEFI_OBJDIR)/arch/x86_64/isr.o: $(UEFI_OBJDIR)/arch/x86_64/ap_trampoline.bin
 
 $(OBJDIR)/%.o: %.c
 	@mkdir -p $(@D)
@@ -192,10 +210,18 @@ $(OBJDIR)/%.o: %.asm
 	@mkdir -p $(@D)
 	$(AS) $(ASFLAGS) $< -o $@
 
+$(UEFI_OBJDIR)/%.o: %.c
+	@mkdir -p $(@D)
+	$(CC) $(UEFI_CFLAGS) -c $< -o $@
+
+$(UEFI_OBJDIR)/%.o: %.asm
+	@mkdir -p $(@D)
+	$(AS) $(UEFI_ASFLAGS) $< -o $@
+
 clean:
 	rm -rf $(OBJDIR) $(UEFI_OBJDIR) kernel.bin kernel-uefi.elf BOOTX64.EFI VANTASETUP.EFI VantaOS-UEFI.img VantaOS-Setup.img *.o
 
 list-sources:
 	@printf '%s\n' 'Assembly sources:' $(ASM_SOURCES) 'C sources:' $(C_SOURCES)
 
--include $(DEPFILES)
+-include $(DEPFILES) $(UEFI_DEPFILES)

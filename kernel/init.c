@@ -57,17 +57,23 @@ static void pmm_high_memory_boot_probe(void)
     uint64_t physical = paging_virtual_to_physical(
         (uintptr_t)frame, PAGE_SIZE);
     int ok = physical >= minimum && physical < PMM_MAX_PHYSICAL_ADDRESS;
+    serial_write(ok ? "VANTAOS_PMM_HIGH_MEMORY_PHYS_OK\n" :
+                      "VANTAOS_PMM_HIGH_MEMORY_PHYS_FAIL\n");
     paging_address_space_t* test_space = NULL;
     if (ok)
     {
         test_space = paging_create_address_space();
         ok = test_space != NULL;
     }
+    serial_write(ok ? "VANTAOS_PMM_HIGH_MEMORY_SPACE_OK\n" :
+                      "VANTAOS_PMM_HIGH_MEMORY_SPACE_FAIL\n");
     if (ok)
     {
         ok = paging_map_user_page_ex(test_space, PAGING_USER_BASE,
                                      (uintptr_t)physical, 1, 0);
     }
+    serial_write(ok ? "VANTAOS_PMM_HIGH_MEMORY_MAP_OK\n" :
+                      "VANTAOS_PMM_HIGH_MEMORY_MAP_FAIL\n");
     if (ok)
     {
         /*
@@ -82,8 +88,12 @@ static void pmm_high_memory_boot_probe(void)
         *probe = original;
         paging_switch_address_space(paging_get_kernel_address_space());
     }
+    serial_write(ok ? "VANTAOS_PMM_HIGH_MEMORY_ACCESS_OK\n" :
+                      "VANTAOS_PMM_HIGH_MEMORY_ACCESS_FAIL\n");
     if (test_space && !paging_destroy_address_space(test_space))
         ok = 0;
+    serial_write(ok ? "VANTAOS_PMM_HIGH_MEMORY_DESTROY_OK\n" :
+                      "VANTAOS_PMM_HIGH_MEMORY_DESTROY_FAIL\n");
 
     pmm_free_block(frame);
     serial_write(ok ? "VANTAOS_PMM_HIGH_MEMORY_OK\n" :

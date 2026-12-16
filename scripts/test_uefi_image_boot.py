@@ -4,6 +4,8 @@
 Boots the exact GPT image as USB mass storage through OVMF. Each profile gets
 fresh firmware variables. The guest must reach the desktop, prove timer and
 xHCI health, enumerate USB keyboard/mouse devices, and process injected input.
+Kernel boot markers are emitted on the serial console; debugcon is reserved
+for low-level diagnostics and is not the kernel marker stream.
 """
 from __future__ import annotations
 
@@ -65,6 +67,7 @@ FORBIDDEN = (
 )
 ORDERED = (
     "VANTAOS_UEFI_LOADER_START",
+    "VANTAOS_UEFI_ELF_RELOCATIONS_APPLIED",
     "VANTAOS_UEFI_ELF_LOADED",
     "VANTAOS_UEFI_EXIT_BOOT_SERVICES_OK",
     "VANTAOS_UEFI_KERNEL_HANDOFF",
@@ -198,20 +201,50 @@ def run_profile(name: str, cpus: int, memory: str,
         process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT)
         logs = (debug_log, serial_log, ovmf_log, qemu_log, root / "qemu.stdout")
         try:
-            wait_for_text(debug_log, "VANTAOS_BOOT_OK", process, 90, logs)
-            wait_for_text(debug_log, "VANTAOS_IRQ_TIMER_OK", process, 5, logs)
-            wait_for_text(debug_log, "VANTAOS_DEVICE_IO_WORKER_READY", process, 10, logs)
-            wait_for_text(debug_log, "VANTAOS_USB_HID_KEYBOARD_ONLINE", process, 10, logs)
-            wait_for_text(debug_log, "VANTAOS_USB_HID_MOUSE_ONLINE", process, 10, logs)
+            wait_for_text(serial_log, "VANTAOS_BOOT_OK", process, 150, logs)
+            wait_for_text(serial_log, "VANTAOS_IRQ_TIMER_OK", process, 5, logs)
+            wait_for_text(serial_log, "VANTAOS_DEVICE_IO_WORKER_READY", process, 10, logs)
+            wait_for_text(serial_log, "VANTAOS_USB_HID_KEYBOARD_ONLINE", process, 10, logs)
+            wait_for_text(serial_log, "VANTAOS_USB_HID_MOUSE_ONLINE", process, 10, logs)
             inject_input(qmp_socket)
-            wait_for_text(debug_log, "VANTAOS_USB_HID_KEYBOARD_INPUT_OK", process, 8, logs)
-            wait_for_text(debug_log, "VANTAOS_USB_HID_MOUSE_INPUT_OK", process, 8, logs)
+            wait_for_text(serial_log, "VANTAOS_USB_HID_KEYBOARD_INPUT_OK", process, 8, logs)
+            wait_for_text(serial_log, "VANTAOS_USB_HID_MOUSE_INPUT_OK", process, 8, logs)
             time.sleep(1)
-            output_text = debug_log.read_text(errors="replace")
+            output_text = serial_log.read_text(errors="replace")
             output_lines = [line.strip() for line in output_text.splitlines()]
+            paging_modes = [
+                marker for marker in (
+                    "VANTAOS_PAGING_4LEVEL_ENABLED",
+                    "VANTAOS_PAGING_LA57_ENABLED",
+                ) if marker in output_lines
+            ]
+            if len(paging_modes) != 1:
+                fail(f"expected exactly one paging mode marker, got {paging_modes}", *logs)
+            if not (
+                "VANTAOS_UEFI_GRAPHICS_READY" in output_lines or
+                "VANTAOS_UEFI_GRAPHICS_UNAVAILABLE_OPTIONAL" in output_lines
+            ):
+                fail("UEFI GOP availability was not reported", *logs)
             for marker in REQUIRED:
                 if marker not in output_lines:
                     fail(f"missing required standalone marker {marker}", *logs)
+            import re
+            load_base_match = re.search(
+                r"^VANTAOS_UEFI_ELF_LOAD_BASE=([0-9A-Fa-f]{16})$",
+                output_text, re.MULTILINE
+            )
+            relocation_match = re.search(
+                r"^VANTAOS_UEFI_ELF_RELOCATIONS_APPLIED=([0-9A-Fa-f]{16})$",
+                output_text, re.MULTILINE
+            )
+            if not load_base_match or not relocation_match:
+                fail("missing PIE load-base or relocation-application diagnostics", *logs)
+            load_base = int(load_base_match.group(1), 16)
+            relocation_count = int(relocation_match.group(1), 16)
+            if load_base == 0x04000000 or load_base >= 0x40000000:
+                fail(f"kernel was not loaded at a relocatable below-1-GiB address: {load_base:#x}", *logs)
+            if relocation_count == 0:
+                fail("UEFI kernel did not exercise any ELF relative relocations", *logs)
             if name == "above-4g-ram" and "VANTAOS_UEFI_USABLE_MEMORY_ABOVE_4G" not in output_lines:
                 fail("UEFI firmware did not expose a memory descriptor above 4 GiB", *logs)
             if name == "above-4g-ram" and "VANTAOS_PMM_HIGH_MEMORY_OK" not in output_lines:
@@ -239,7 +272,14 @@ def run_profile(name: str, cpus: int, memory: str,
             )
             if not ownership_ok:
                 fail("xHCI firmware ownership was neither acquired nor proven unnecessary", *logs)
-            positions = [output_lines.index(marker) for marker in ORDERED]
+            def marker_position(marker: str) -> int:
+                for index, line in enumerate(output_lines):
+                    if line == marker or line.startswith(marker + "="):
+                        return index
+                fail(f"missing ordered boot milestone {marker}", *logs)
+                raise AssertionError("unreachable")
+
+            positions = [marker_position(marker) for marker in ORDERED]
             if positions != sorted(positions):
                 fail("boot milestones appeared out of order", *logs)
             if output_lines.count("VANTAOS_BOOT_OK") != 1:

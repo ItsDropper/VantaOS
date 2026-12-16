@@ -401,6 +401,8 @@ static int apic_initialize_ioapic_mode(void)
         return 1;
     }
 
+    /* Quiesce legacy PIC delivery before enabling the owned IOAPIC routes. */
+    pic_mask_all();
     uint8_t destination = (uint8_t)bsp_id;
     if (!route_isa_irq(0, 32, destination, maximum_redirection) ||
         !route_isa_irq(1, 33, destination, maximum_redirection) ||
@@ -413,7 +415,6 @@ static int apic_initialize_ioapic_mode(void)
 
     lapic_write(LAPIC_LVT_LINT0, 1U << 16);
     lapic_write(LAPIC_LVT_LINT1, 1U << 16);
-    pic_mask_all();
     enabled = 1;
     serial_write(x2apic_mode ? "VANTAOS_APIC_X2APIC_LOCAL_OK\n" :
                                "VANTAOS_APIC_LOCAL_OK\n");

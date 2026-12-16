@@ -141,22 +141,22 @@ jobs:
           assert re.search(r"Class:\s+ELF64", header), "UEFI kernel is not ELF64"
           assert re.search(r"Machine:\s+Advanced Micro Devices X86-64", header), "wrong kernel architecture"
           assert re.search(r"Type:\s+DYN", header), "UEFI kernel must be an ET_DYN static PIE"
-segments = subprocess.check_output(["readelf", "-lW", "kernel-uefi.elf"], text=True)
-assert any(line.lstrip().startswith("DYNAMIC") for line in segments.splitlines()), (
-    "static PIE kernel has no PT_DYNAMIC segment"
-)
-assert not any(line.lstrip().startswith("INTERP") for line in segments.splitlines()), (
-    "static PIE kernel must not require a dynamic linker"
-)
-dynamic = subprocess.check_output(["readelf", "-dW", "kernel-uefi.elf"], text=True)
-assert "(NEEDED)" not in dynamic, "UEFI kernel must not depend on shared libraries"
-assert "(TEXTREL)" not in dynamic, "UEFI kernel must not require text relocations"
-relocations = subprocess.check_output(["readelf", "-rW", "kernel-uefi.elf"], text=True)
-relocation_types = re.findall(r"\b(R_X86_64_[A-Z0-9_]+)\b", relocations)
-assert relocation_types, "static PIE kernel has no relocation records"
-assert set(relocation_types) == {"R_X86_64_RELATIVE"}, (
-    f"UEFI loader only supports R_X86_64_RELATIVE, found {sorted(set(relocation_types))}"
-)
+          segments = subprocess.check_output(["readelf", "-lW", "kernel-uefi.elf"], text=True)
+          assert any(line.lstrip().startswith("DYNAMIC") for line in segments.splitlines()), (
+              "static PIE kernel has no PT_DYNAMIC segment"
+          )
+          assert not any(line.lstrip().startswith("INTERP") for line in segments.splitlines()), (
+              "static PIE kernel must not require a dynamic linker"
+          )
+          dynamic = subprocess.check_output(["readelf", "-dW", "kernel-uefi.elf"], text=True)
+          assert "(NEEDED)" not in dynamic, "UEFI kernel must not depend on shared libraries"
+          assert "(TEXTREL)" not in dynamic, "UEFI kernel must not require text relocations"
+          relocations = subprocess.check_output(["readelf", "-rW", "kernel-uefi.elf"], text=True)
+          relocation_types = re.findall(r"\\b(R_X86_64_[A-Z0-9_]+)\\b", relocations)
+          assert relocation_types, "static PIE kernel has no relocation records"
+          assert set(relocation_types) == {"R_X86_64_RELATIVE"}, (
+              f"UEFI loader only supports R_X86_64_RELATIVE, found {sorted(set(relocation_types))}"
+          )
           segments = subprocess.check_output(["readelf", "-lW", "kernel-uefi.elf"], text=True)
           loads = [line for line in segments.splitlines() if line.lstrip().startswith("LOAD")]
           assert loads, "kernel has no PT_LOAD segments"

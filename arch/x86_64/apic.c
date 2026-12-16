@@ -6,6 +6,7 @@
  */
 
 #include "apic.h"
+#include "apic_irq_flags.h"
 #include "apic_x2apic.h"
 
 #include "paging.h"
@@ -175,19 +176,15 @@ static int route_isa_irq(uint8_t irq, uint8_t vector, uint8_t destination,
     if (index > maximum_redirection || index > 119U)
         return 0;
 
-    uint32_t low = vector | IOAPIC_REDIR_MASK;
-    uint16_t polarity = flags & 3U;
-    uint16_t trigger = (flags >> 2) & 3U;
+    apic_irq_flags_t decoded_flags;
+    if (!apic_irq_flags_decode(flags, &decoded_flags))
+        return 0;
 
-    /* ACPI conforming ISA defaults are active-high, edge-triggered. */
-    if (polarity == 3U)
+    uint32_t low = vector | IOAPIC_REDIR_MASK;
+    if (decoded_flags.active_low)
         low |= IOAPIC_REDIR_ACTIVE_LOW;
-    else if (polarity == 2U)
-        return 0;
-    if (trigger == 3U)
+    if (decoded_flags.level_triggered)
         low |= IOAPIC_REDIR_LEVEL;
-    else if (trigger == 2U)
-        return 0;
 
     uint8_t low_register = (uint8_t)(IOAPIC_REG_REDIR + index * 2U);
     ioapic_write(low_register, low);

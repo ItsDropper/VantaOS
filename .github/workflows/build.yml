@@ -174,6 +174,13 @@ jobs:
             -o /tmp/vantaos-acpi-tables-test
           /tmp/vantaos-acpi-tables-test
 
+      - name: Test ACPI ISA interrupt override flag decoding
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            scripts/test_apic_irq_flags.c arch/x86_64/apic_irq_flags.c \
+            -o /tmp/vantaos-apic-irq-flags-test
+          /tmp/vantaos-apic-irq-flags-test
+
       - name: Test bounded non-executing ACPI AML namespace and resources
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -Iinclude \

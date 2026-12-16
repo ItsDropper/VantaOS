@@ -95,7 +95,7 @@ The goal is to turn emulator-verified platform code into a repeatable, evidence-
 - [ ] Validate physical firmware tables on at least two distinct UEFI implementations.
 
 #### M4.2 — Interrupt and timer platform validation
-- [ ] Add explicit host tests for MADT interrupt-source override polarity/trigger decoding and invalid flag combinations.
+- [x] Add a pure, host-tested decoder for MADT ISA interrupt-source override polarity/trigger flags; reject reserved encodings and reserved upper bits before programming IOAPIC routes.
 - [ ] Verify IOAPIC redirection programming, masking, EOI and spurious-interrupt handling through a dedicated QEMU matrix.
 - [ ] Add MSI/MSI-X capability parsing and safe vector allocation before enabling device MSI.
 - [ ] Validate PIT, HPET and TSC-deadline selection/calibration with fallback when firmware or CPU capabilities are absent.

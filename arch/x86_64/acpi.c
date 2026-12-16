@@ -288,8 +288,9 @@ static int parse_madt(const acpi_sdt_header_t* table,
         {
             if (length < 16U)
                 return 0;
-            uint32_t apic_id = *(const uint32_t*)(entry + 8U);
-            uint32_t flags = *(const uint32_t*)(entry + 12U);
+            /* MADT type 9: reserved[2], x2APIC ID, flags, ACPI UID. */
+            uint32_t apic_id = *(const uint32_t*)(entry + 4U);
+            uint32_t flags = *(const uint32_t*)(entry + 8U);
             add_cpu(info, apic_id, flags);
         }
 

@@ -418,6 +418,10 @@ int process_wait_queue_sleep_until_locked(process_wait_queue_t* queue,
     if (!queue || deadline_ticks == 0U ||
         (interrupt_flags & (1ULL << 9)) == 0U)
     {
+#ifdef VANTAOS_SELF_TEST
+        if (queue && deadline_ticks != 0U)
+            serial_write("VANTAOS_WAIT_REJECT_INTERRUPTS_DISABLED\\n");
+#endif
         if (queue)
             spinlock_unlock_irqrestore(&queue->lock, interrupt_flags);
         return 0;
@@ -425,11 +429,20 @@ int process_wait_queue_sleep_until_locked(process_wait_queue_t* queue,
 
     uint64_t process_flags = process_table_lock_acquire();
     uint32_t pid = process_current_slot();
-    if (pid == 0U || pid >= PROCESS_MAX ||
-        process_is_idle_locked(pid) ||
-        process_table_records[pid].state != PROCESS_RUNNING ||
-        process_table_records[pid].wait_queue != NULL)
+    const char* rejection = NULL;
+    if (pid == 0U || pid >= PROCESS_MAX)
+        rejection = "VANTAOS_WAIT_REJECT_PID\\n";
+    else if (process_is_idle_locked(pid))
+        rejection = "VANTAOS_WAIT_REJECT_IDLE\\n";
+    else if (process_table_records[pid].state != PROCESS_RUNNING)
+        rejection = "VANTAOS_WAIT_REJECT_STATE\\n";
+    else if (process_table_records[pid].wait_queue != NULL)
+        rejection = "VANTAOS_WAIT_REJECT_QUEUED\\n";
+    if (rejection)
     {
+#ifdef VANTAOS_SELF_TEST
+        serial_write(rejection);
+#endif
         process_table_lock_release(process_flags);
         spinlock_unlock_irqrestore(&queue->lock, interrupt_flags);
         return 0;

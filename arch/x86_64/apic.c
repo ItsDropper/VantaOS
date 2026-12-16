@@ -44,8 +44,6 @@
 #define LAPIC_SPURIOUS_VECTOR 0xFFU
 #define IOAPIC_REG_ID 0x00U
 #define IOAPIC_REG_VERSION 0x01U
-#define IOAPIC_REG_REDIR 0x10U
-#define IOAPIC_REDIR_MASK (1U << 16)
 #define IOAPIC_REDIR_ACTIVE_LOW (1U << 13)
 #define IOAPIC_REDIR_LEVEL (1U << 15)
 
@@ -196,24 +194,24 @@ static int route_isa_irq(uint8_t irq, uint8_t vector, uint8_t destination,
     if (gsi < platform_info.io_apic_gsi_base)
         return 0;
     uint32_t index = gsi - platform_info.io_apic_gsi_base;
-    if (index > maximum_redirection || index > 119U)
+    if (index > maximum_redirection || index > APIC_IOAPIC_MAX_REDIRECTION_INDEX)
         return 0;
 
     apic_irq_flags_t decoded_flags;
     if (!apic_irq_flags_decode(flags, &decoded_flags))
         return 0;
 
-    uint32_t low = vector | IOAPIC_REDIR_MASK;
+    uint32_t low = vector | APIC_IOAPIC_REDIR_MASK;
     if (decoded_flags.active_low)
         low |= IOAPIC_REDIR_ACTIVE_LOW;
     if (decoded_flags.level_triggered)
         low |= IOAPIC_REDIR_LEVEL;
 
-    uint8_t low_register = (uint8_t)(IOAPIC_REG_REDIR + index * 2U);
+    uint8_t low_register = (uint8_t)(APIC_IOAPIC_REG_REDIR + index * 2U);
     ioapic_write(low_register, low);
     ioapic_write((uint8_t)(low_register + 1U),
                  (uint32_t)destination << 24);
-    ioapic_write(low_register, low & ~IOAPIC_REDIR_MASK);
+    ioapic_write(low_register, low & ~APIC_IOAPIC_REDIR_MASK);
     return 1;
 }
 

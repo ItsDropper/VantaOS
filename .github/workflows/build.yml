@@ -1388,7 +1388,6 @@ jobs:
             VANTAOS_NOTES_FILE_LOAD_OK
             VANTAOS_NOTES_SAVE_ATOMIC_OK
             VANTAOS_USER_GUI_SYSCALL_OK
-            VANTAOS_SETTINGS_STORAGE_OK
             VANTAOS_GUI_INPUT_REGRESSION_OK
             VANTAOS_GUI_BLOCKING_WAIT_OK
             VANTAOS_GUI_DEAD_OWNER_CLEANUP_OK
@@ -1521,6 +1520,10 @@ jobs:
           done
 
           # The second boot reuses the first boot's writable disk image.
+          # The nested Settings ELF may be legitimately skipped at 256 MiB
+          # when the bounded process loader returns -ENOMEM. Require its full
+          # storage round-trip on the 512 MiB run instead.
+          grep -q '^VANTAOS_SETTINGS_STORAGE_OK' boot-512m-2cpu.log
           grep -q '^VANTAOS_FAT32_REBOOT_PERSIST_OK' boot-512m-2cpu.log
           grep -q 'VANTAOS_SETTINGS_PERSIST_OK' boot-512m-2cpu.log
           grep -q 'VANTAOS_DESKTOP_THEME_CONFIG_OK' boot-512m-2cpu.log

@@ -496,9 +496,9 @@ int apic_fall_back_to_virtual_wire(void)
     {
         legacy_pic_routing = 1;
         virtual_wire_active = 1;
+        /* Restore PIC delivery only after the ExtINT route is programmed. */
+        pic_restore_default_masks();
     }
-    /* Restore PIC delivery only after the ExtINT route has been programmed. */
-    pic_restore_default_masks();
     if ((flags & (1ULL << 9)) != 0U)
         __asm__ volatile ("sti" ::: "memory");
     return ok;

@@ -4,6 +4,8 @@
 Boots the exact GPT image as USB mass storage through OVMF. Each profile gets
 fresh firmware variables. The guest must reach the desktop, prove timer and
 xHCI health, enumerate USB keyboard/mouse devices, and process injected input.
+Kernel boot markers are emitted on the serial console; debugcon is reserved
+for low-level diagnostics and is not the kernel marker stream.
 """
 from __future__ import annotations
 
@@ -200,16 +202,16 @@ def run_profile(name: str, cpus: int, memory: str,
         process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT)
         logs = (debug_log, serial_log, ovmf_log, qemu_log, root / "qemu.stdout")
         try:
-            wait_for_text(debug_log, "VANTAOS_BOOT_OK", process, 150, logs)
-            wait_for_text(debug_log, "VANTAOS_IRQ_TIMER_OK", process, 5, logs)
-            wait_for_text(debug_log, "VANTAOS_DEVICE_IO_WORKER_READY", process, 10, logs)
-            wait_for_text(debug_log, "VANTAOS_USB_HID_KEYBOARD_ONLINE", process, 10, logs)
-            wait_for_text(debug_log, "VANTAOS_USB_HID_MOUSE_ONLINE", process, 10, logs)
+            wait_for_text(serial_log, "VANTAOS_BOOT_OK", process, 150, logs)
+            wait_for_text(serial_log, "VANTAOS_IRQ_TIMER_OK", process, 5, logs)
+            wait_for_text(serial_log, "VANTAOS_DEVICE_IO_WORKER_READY", process, 10, logs)
+            wait_for_text(serial_log, "VANTAOS_USB_HID_KEYBOARD_ONLINE", process, 10, logs)
+            wait_for_text(serial_log, "VANTAOS_USB_HID_MOUSE_ONLINE", process, 10, logs)
             inject_input(qmp_socket)
-            wait_for_text(debug_log, "VANTAOS_USB_HID_KEYBOARD_INPUT_OK", process, 8, logs)
-            wait_for_text(debug_log, "VANTAOS_USB_HID_MOUSE_INPUT_OK", process, 8, logs)
+            wait_for_text(serial_log, "VANTAOS_USB_HID_KEYBOARD_INPUT_OK", process, 8, logs)
+            wait_for_text(serial_log, "VANTAOS_USB_HID_MOUSE_INPUT_OK", process, 8, logs)
             time.sleep(1)
-            output_text = debug_log.read_text(errors="replace")
+            output_text = serial_log.read_text(errors="replace")
             output_lines = [line.strip() for line in output_text.splitlines()]
             paging_modes = [
                 marker for marker in (

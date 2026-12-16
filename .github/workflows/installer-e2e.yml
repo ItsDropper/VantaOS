@@ -82,7 +82,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          make uefi
+          VANTAOS_PMM_HIGH_MEMORY_TEST=1 make uefi
           readelf -h kernel-uefi.elf | grep -Eq 'Type:[[:space:]]+DYN'
           readelf -lW kernel-uefi.elf | grep -q 'DYNAMIC'
           readelf -rW kernel-uefi.elf | grep -q 'R_X86_64_RELATIVE'

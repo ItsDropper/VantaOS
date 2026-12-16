@@ -6,6 +6,20 @@
  */
 #include "apic_ioapic.h"
 
+int apic_ioapic_decode_max_redirection(uint32_t version_register,
+                                         uint32_t* maximum_redirection)
+{
+    if (maximum_redirection == 0)
+        return 0;
+
+    uint32_t maximum = (version_register >> 16U) & 0xFFU;
+    if (maximum > APIC_IOAPIC_MAX_REDIRECTION_INDEX)
+        return 0;
+
+    *maximum_redirection = maximum;
+    return 1;
+}
+
 int apic_ioapic_mask_all(const apic_ioapic_register_io_t* io,
                          uint32_t maximum_redirection)
 {

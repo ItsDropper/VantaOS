@@ -82,6 +82,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # build.sh already produced a release UEFI object tree; make does not
+          # track changed compiler flags, so force a clean diagnostic rebuild.
+          rm -rf build/uefi kernel-uefi.elf VantaOS-UEFI.img
           VANTAOS_PMM_HIGH_MEMORY_TEST=1 make uefi
           readelf -h kernel-uefi.elf | grep -Eq 'Type:[[:space:]]+DYN'
           readelf -lW kernel-uefi.elf | grep -q 'DYNAMIC'

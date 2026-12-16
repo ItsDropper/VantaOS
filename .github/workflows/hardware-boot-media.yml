@@ -152,7 +152,7 @@ jobs:
           assert "(NEEDED)" not in dynamic, "UEFI kernel must not depend on shared libraries"
           assert "(TEXTREL)" not in dynamic, "UEFI kernel must not require text relocations"
           relocations = subprocess.check_output(["readelf", "-rW", "kernel-uefi.elf"], text=True)
-          relocation_types = re.findall(r"\\b(R_X86_64_[A-Z0-9_]+)\\b", relocations)
+          relocation_types = re.findall(r"\b(R_X86_64_[A-Z0-9_]+)\b", relocations)
           assert relocation_types, "static PIE kernel has no relocation records"
           assert set(relocation_types) == {"R_X86_64_RELATIVE"}, (
               f"UEFI loader only supports R_X86_64_RELATIVE, found {sorted(set(relocation_types))}"

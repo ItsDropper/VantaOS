@@ -10,6 +10,7 @@
 #include "device.h"
 #include "spinlock.h"
 #include "ata_lba28.h"
+#include "serial.h"
 
 #define ATA_CMD_IDENTIFY 0xEC
 #define ATA_CMD_READ_PIO 0x20
@@ -338,7 +339,12 @@ int ata_read_sectors(
 
     ata_wait_400ns(&active_channel);
     if (!ata_wait_not_busy(&active_channel))
+    {
+#ifdef VANTAOS_SELF_TEST
+        serial_write("VANTAOS_ATA_WRITE_FAIL_SELECT_BUSY\\n");
+#endif
         return 0;
+    }
 
     outb(active_channel.base + 2, count);
     outb(active_channel.base + 3, (uint8_t)lba);
@@ -401,9 +407,20 @@ int ata_write_sectors(uint32_t lba, uint8_t count, const void* buffer)
 
     for (unsigned int sector = 0; sector < count; sector++)
     {
-        if (!ata_wait_not_busy(&active_channel) ||
-            !ata_wait_data(&active_channel))
+        if (!ata_wait_not_busy(&active_channel))
+        {
+#ifdef VANTAOS_SELF_TEST
+            serial_write("VANTAOS_ATA_WRITE_FAIL_SECTOR_BUSY\\n");
+#endif
             return 0;
+        }
+        if (!ata_wait_data(&active_channel))
+        {
+#ifdef VANTAOS_SELF_TEST
+            serial_write("VANTAOS_ATA_WRITE_FAIL_SECTOR_DRQ\\n");
+#endif
+            return 0;
+        }
 
         for (unsigned int word = 0; word < 256; word++)
         {
@@ -420,11 +437,21 @@ int ata_write_sectors(uint32_t lba, uint8_t count, const void* buffer)
     }
 
     if (!ata_wait_not_busy(&active_channel))
+    {
+#ifdef VANTAOS_SELF_TEST
+        serial_write("VANTAOS_ATA_WRITE_FAIL_COMPLETE\\n");
+#endif
         return 0;
+    }
 
     outb(active_channel.base + 7, ATA_CMD_CACHE_FLUSH);
     if (!ata_wait_not_busy(&active_channel))
+    {
+#ifdef VANTAOS_SELF_TEST
+        serial_write("VANTAOS_ATA_WRITE_FAIL_FLUSH\\n");
+#endif
         return 0;
+    }
 
     return 1;
 }

@@ -1496,7 +1496,7 @@ jobs:
               cat "$log"
               exit 1
             fi
-            if ! grep -Eq '^VANTAOS_PMM_HIGH_MEMORY_(OK|SKIPPED)\r?
+            if ! grep -Eq '^VANTAOS_PMM_HIGH_MEMORY_(OK|SKIPPED)' "$log"; then
               echo "High-memory allocator probe did not report a result at ${memory} MiB."
               cat "$log" 2>/dev/null || true
               exit 1

@@ -53,6 +53,7 @@ static volatile uint32_t* ioapic;
 static int enabled;
 static int x2apic_mode;
 static int legacy_pic_routing;
+static int ioapic_state_unsafe;
 
 static uint64_t read_msr(uint32_t msr)
 {
@@ -220,6 +221,7 @@ static int apic_initialize_ioapic_mode(void)
     enabled = 0;
     x2apic_mode = 0;
     legacy_pic_routing = 0;
+    ioapic_state_unsafe = 0;
     lapic = NULL;
     ioapic = NULL;
 
@@ -355,6 +357,12 @@ static int apic_initialize_ioapic_mode(void)
         return 0;
     }
     ioapic = (volatile uint32_t*)(uintptr_t)IOAPIC_MMIO_VIRTUAL;
+    /*
+     * Until every firmware redirection entry is known to be masked, do not
+     * enable the legacy PIC fallback: it could duplicate an unknown live
+     * IOAPIC route.
+     */
+    ioapic_state_unsafe = 1;
 
     uint32_t version = ioapic_read(IOAPIC_REG_VERSION);
     uint32_t maximum_redirection = 0U;
@@ -368,6 +376,7 @@ static int apic_initialize_ioapic_mode(void)
         serial_write("VANTAOS_APIC_IOAPIC_MASK_FAIL\n");
         return 0;
     }
+    ioapic_state_unsafe = 0;
 
     base = read_msr(IA32_APIC_BASE_MSR);
     if ((base & APIC_BASE_ENABLE) == 0U ||
@@ -786,8 +795,15 @@ int apic_initialize(void)
      * topology, ...). Do not leave the BSP with a masked LINT0: that silences
      * the PIT and PS/2 keyboard completely.
      */
+    if (ioapic_state_unsafe)
+    {
+        /* Unknown firmware routes may still be active; fail closed. */
+        pic_mask_all();
+        serial_write("VANTAOS_APIC_IOAPIC_UNSAFE_NO_FALLBACK\n");
+        return 0;
+    }
     int virtual_wire_enabled = apic_virtual_wire_enable();
-    /* Keep PIC delivery available when IOAPIC initialization rolls back. */
+    /* Keep direct-PIC or configured virtual-wire delivery available. */
     pic_restore_default_masks();
     if (virtual_wire_enabled)
         serial_write("VANTAOS_APIC_VIRTUAL_WIRE_OK\n");

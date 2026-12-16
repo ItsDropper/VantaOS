@@ -7,6 +7,7 @@
 
 #include "apic.h"
 #include "apic_irq_flags.h"
+#include "apic_ioapic.h"
 #include "apic_x2apic.h"
 
 #include "paging.h"
@@ -152,6 +153,28 @@ static void ioapic_write(uint8_t reg, uint32_t value)
 {
     ioapic[0] = reg;
     ioapic[4] = value;
+}
+
+static uint32_t ioapic_register_read(void* context, uint8_t reg)
+{
+    (void)context;
+    return ioapic_read(reg);
+}
+
+static void ioapic_register_write(void* context, uint8_t reg, uint32_t value)
+{
+    (void)context;
+    ioapic_write(reg, value);
+}
+
+static int ioapic_mask_all(uint32_t maximum_redirection)
+{
+    const apic_ioapic_register_io_t io = {
+        .context = NULL,
+        .read = ioapic_register_read,
+        .write = ioapic_register_write
+    };
+    return apic_ioapic_mask_all(&io, maximum_redirection);
 }
 
 static int route_isa_irq(uint8_t irq, uint8_t vector, uint8_t destination,
@@ -361,13 +384,6 @@ static int apic_initialize_ioapic_mode(void)
             serial_write("VANTAOS_APIC_DESTINATION_UNSUPPORTED\n");
             return 0;
         }
-        uint32_t ioapic_version = ioapic_read(IOAPIC_REG_VERSION);
-        uint32_t maximum_redirection = (ioapic_version >> 16U) & 0xFFU;
-        for (uint32_t i = 0; i <= maximum_redirection && i <= 119U; ++i)
-        {
-            uint8_t reg = (uint8_t)(IOAPIC_REG_REDIR + i * 2U);
-            ioapic_write(reg, ioapic_read(reg) | IOAPIC_REDIR_MASK);
-        }
         lapic_write(LAPIC_LVT_LINT0, 7U << 8U);
         lapic_write(LAPIC_LVT_LINT1, 1U << 16);
         legacy_pic_routing = 1;
@@ -377,18 +393,22 @@ static int apic_initialize_ioapic_mode(void)
     }
 
     uint32_t version = ioapic_read(IOAPIC_REG_VERSION);
-    uint32_t maximum_redirection = (version >> 16) & 0xFFU;
+    uint32_t reported_maximum = (version >> 16U) & 0xFFU;
+    uint32_t maximum_redirection =
+        reported_maximum > APIC_IOAPIC_MAX_REDIRECTION_INDEX ?
+        APIC_IOAPIC_MAX_REDIRECTION_INDEX : reported_maximum;
+    if (!ioapic_mask_all(maximum_redirection))
+    {
+        serial_write("VANTAOS_APIC_IOAPIC_MASK_FAIL\\n");
+        return 0;
+    }
+
     uint8_t destination = (uint8_t)bsp_id;
     if (!route_isa_irq(0, 32, destination, maximum_redirection) ||
         !route_isa_irq(1, 33, destination, maximum_redirection) ||
         !route_isa_irq(12, 44, destination, maximum_redirection))
     {
-        for (uint32_t i = 0; i <= maximum_redirection && i <= 119U; i++)
-        {
-            uint8_t reg = (uint8_t)(IOAPIC_REG_REDIR + i * 2U);
-            ioapic_write(reg, IOAPIC_REDIR_MASK);
-            ioapic_write((uint8_t)(reg + 1U), 0);
-        }
+        (void)ioapic_mask_all(maximum_redirection);
         serial_write("VANTAOS_APIC_IOAPIC_ROUTE_FAIL\n");
         return 0;
     }
@@ -465,12 +485,10 @@ int apic_fall_back_to_virtual_wire(void)
     if (ioapic)
     {
         uint32_t version = ioapic_read(IOAPIC_REG_VERSION);
-        uint32_t maximum = (version >> 16U) & 0xFFU;
-        for (uint32_t i = 0U; i <= maximum && i <= 119U; ++i)
-        {
-            uint8_t reg = (uint8_t)(IOAPIC_REG_REDIR + i * 2U);
-            ioapic_write(reg, ioapic_read(reg) | IOAPIC_REDIR_MASK);
-        }
+        uint32_t reported_maximum = (version >> 16U) & 0xFFU;
+        uint32_t maximum = reported_maximum > APIC_IOAPIC_MAX_REDIRECTION_INDEX ?
+                           APIC_IOAPIC_MAX_REDIRECTION_INDEX : reported_maximum;
+        (void)ioapic_mask_all(maximum);
     }
     int ok = apic_program_virtual_wire();
     if (ok)

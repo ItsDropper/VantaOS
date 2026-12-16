@@ -45,6 +45,10 @@ jobs:
             scripts/test_apic_irq_flags.c arch/x86_64/apic_irq_flags.c \
             -o /tmp/vantaos-apic-irq-flags-test
           /tmp/vantaos-apic-irq-flags-test
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            scripts/test_apic_ioapic.c arch/x86_64/apic_ioapic.c \
+            -o /tmp/vantaos-apic-ioapic-test
+          /tmp/vantaos-apic-ioapic-test
       - name: Test panic formatting boundaries
         run: |
           set -euo pipefail

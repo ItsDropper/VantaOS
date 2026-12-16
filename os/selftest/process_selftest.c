@@ -562,7 +562,7 @@ static void gui_wait_probe_coordinator_entry(void)
         if (created <= 0)
         {
             serial_write("VANTAOS_GUI_WAIT_PROBE_WINDOW_CREATE=");
-            serial_write(created == 0 ? "0\\n" : "-ERR\\n");
+            serial_write(created == 0 ? "0\n" : "-ERR\n");
         }
         if (created > 0)
         {
@@ -587,10 +587,10 @@ static void gui_wait_probe_coordinator_entry(void)
             if (event_result != 1L)
             {
                 serial_write("VANTAOS_GUI_WAIT_PROBE_EVENT_RESULT=");
-                serial_write(event_result == 0L ? "TIMEOUT\\n" :
-                             (event_result == -11L ? "SLEEP_REJECTED\\n" :
-                              (event_result == -9L ? "WINDOW_GONE\\n" :
-                               "OTHER_ERROR\\n")));
+                serial_write(event_result == 0L ? "TIMEOUT\n" :
+                             (event_result == -11L ? "SLEEP_REJECTED\n" :
+                              (event_result == -9L ? "WINDOW_GONE\n" :
+                               "OTHER_ERROR\n")));
             }
             event_ok = event_result == 1L &&
                        event.type == VANTA_GUI_EVENT_POINTER_DOWN &&
@@ -604,9 +604,9 @@ static void gui_wait_probe_coordinator_entry(void)
             if (timeout_result != 0L)
             {
                 serial_write("VANTAOS_GUI_WAIT_PROBE_TIMEOUT_RESULT=");
-                serial_write(timeout_result == -11L ? "SLEEP_REJECTED\\n" :
-                             (timeout_result == -9L ? "WINDOW_GONE\\n" :
-                              "OTHER_ERROR\\n"));
+                serial_write(timeout_result == -11L ? "SLEEP_REJECTED\n" :
+                             (timeout_result == -9L ? "WINDOW_GONE\n" :
+                              "OTHER_ERROR\n"));
             }
             timeout_ok = timeout_result == 0L;
             (void)gui_server_close_window(pid, window);

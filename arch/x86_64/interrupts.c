@@ -113,6 +113,12 @@ uint64_t interrupt_handler(uint64_t interrupt_number, uint64_t saved_stack)
 {
     switch (interrupt_number)
     {
+        case IRQ0_VECTOR:
+            timer_handle_interrupt();
+            pic_send_eoi(0);
+            if (scheduler_is_initialized() && process_is_initialized())
+                return scheduler_tick(saved_stack);
+            break;
         case IRQ1_VECTOR:
             keyboard_handle_interrupt();
             pic_send_eoi(1);

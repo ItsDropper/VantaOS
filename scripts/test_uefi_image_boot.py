@@ -26,7 +26,6 @@ PROFILES = (
 )
 REQUIRED = (
     "VANTAOS_UEFI_LOADER_START",
-    "VANTAOS_UEFI_ELF_RELOCATIONS_APPLIED",
     "VANTAOS_UEFI_ELF_LOADED",
     "VANTAOS_UEFI_STORAGE_POLICY_READ_ONLY",
     "VANTAOS_UEFI_EXIT_BOOT_SERVICES_OK",
@@ -235,11 +234,11 @@ def run_profile(name: str, cpus: int, memory: str,
                 output_text, re.MULTILINE
             )
             relocation_match = re.search(
-                r"^VANTAOS_UEFI_ELF_RELOCATION_COUNT=([0-9A-Fa-f]{16})$",
+                r"^VANTAOS_UEFI_ELF_RELOCATIONS_APPLIED=([0-9A-Fa-f]{16})$",
                 output_text, re.MULTILINE
             )
             if not load_base_match or not relocation_match:
-                fail("missing PIE load-base or relocation-count diagnostics", *logs)
+                fail("missing PIE load-base or relocation-application diagnostics", *logs)
             load_base = int(load_base_match.group(1), 16)
             relocation_count = int(relocation_match.group(1), 16)
             if load_base == 0x04000000 or load_base >= 0x40000000:
@@ -273,7 +272,14 @@ def run_profile(name: str, cpus: int, memory: str,
             )
             if not ownership_ok:
                 fail("xHCI firmware ownership was neither acquired nor proven unnecessary", *logs)
-            positions = [output_lines.index(marker) for marker in ORDERED]
+            def marker_position(marker: str) -> int:
+                for index, line in enumerate(output_lines):
+                    if line == marker or line.startswith(marker + "="):
+                        return index
+                fail(f"missing ordered boot milestone {marker}", *logs)
+                raise AssertionError("unreachable")
+
+            positions = [marker_position(marker) for marker in ORDERED]
             if positions != sorted(positions):
                 fail("boot milestones appeared out of order", *logs)
             if output_lines.count("VANTAOS_BOOT_OK") != 1:

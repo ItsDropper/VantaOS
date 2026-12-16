@@ -14,6 +14,21 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef VANTAOS_SELF_TEST
+static void serial_write_hex64(uint64_t value)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    char buffer[16];
+    for (uint32_t i = 0U; i < 16U; i++)
+    {
+        buffer[15U - i] = digits[value & 0xFU];
+        value >>= 4U;
+    }
+    serial_write_bytes(buffer, sizeof(buffer));
+}
+
+#endif
+
 void process_reparent_children_locked(uint32_t parent_pid)
 {
     if (parent_pid == 0U || parent_pid >= PROCESS_MAX)
@@ -441,7 +456,20 @@ int process_wait_queue_sleep_until_locked(process_wait_queue_t* queue,
         rejection = "VANTAOS_WAIT_REJECT_OWNER\n";
     else if (process_table_records[pid].state != PROCESS_RUNNING &&
              process_table_records[pid].state != PROCESS_READY)
+    {
+#ifdef VANTAOS_SELF_TEST
+        serial_write("VANTAOS_WAIT_REJECT_STATE_PID=0x");
+        serial_write_hex64((uint64_t)pid);
+        serial_write(" STATE=0x");
+        serial_write_hex64((uint64_t)process_table_records[pid].state);
+        serial_write(" OWNER=0x");
+        serial_write_hex64((uint64_t)process_table_records[pid].owner_cpu);
+        serial_write(" CPU=0x");
+        serial_write_hex64((uint64_t)process_current_cpu_id());
+        serial_write("\n");
+#endif
         rejection = "VANTAOS_WAIT_REJECT_STATE\n";
+    }
     else if (process_table_records[pid].wait_queue != NULL)
         rejection = "VANTAOS_WAIT_REJECT_QUEUED\n";
     if (rejection)

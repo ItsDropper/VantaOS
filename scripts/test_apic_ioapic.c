@@ -83,6 +83,24 @@ static void test_single_entry_and_full_register_range(void)
     assert(fake.writes[fake.write_count - 1U] == 0xFEU);
 }
 
+static void test_decodes_version_register_bounds(void)
+{
+    uint32_t maximum = UINT32_MAX;
+    assert(apic_ioapic_decode_max_redirection(119U << 16U, &maximum));
+    assert(maximum == 119U);
+
+    maximum = UINT32_MAX;
+    assert(apic_ioapic_decode_max_redirection(0U, &maximum));
+    assert(maximum == 0U);
+
+    maximum = 42U;
+    assert(!apic_ioapic_decode_max_redirection(120U << 16U, &maximum));
+    assert(maximum == 42U);
+    assert(!apic_ioapic_decode_max_redirection(255U << 16U, &maximum));
+    assert(maximum == 42U);
+    assert(!apic_ioapic_decode_max_redirection(0U, 0));
+}
+
 static void test_rejects_invalid_interfaces_and_indices_without_writes(void)
 {
     fake_ioapic_t fake;
@@ -107,6 +125,7 @@ int main(void)
 {
     test_masks_all_and_preserves_configuration();
     test_single_entry_and_full_register_range();
+    test_decodes_version_register_bounds();
     test_rejects_invalid_interfaces_and_indices_without_writes();
     puts("VANTAOS_APIC_IOAPIC_MASK_TEST_OK");
     return 0;

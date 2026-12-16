@@ -40,6 +40,21 @@ jobs:
           sudo apt-get install --yes build-essential nasm grub-pc-bin xorriso \
             mtools dosfstools qemu-system-x86 gnu-efi ovmf gdisk util-linux
 
+      - name: Record hardware-test toolchain versions
+        run: |
+          {
+            echo "captured_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "host=$(uname -srmo)"
+            echo "gcc=$(gcc --version | head -n 1)"
+            echo "nasm=$(nasm -v)"
+            echo "ld=$(ld --version | head -n 1)"
+            echo "objcopy=$(objcopy --version | head -n 1)"
+            echo "grub-file=$(grub-file --version | head -n 1)"
+            echo "qemu=$(qemu-system-x86_64 --version | head -n 1)"
+            echo "python=$(python3 --version)"
+            echo "ovmf=$(dpkg-query -W -f='${Version}' ovmf)"
+          } | tee toolchain-versions.txt
+
       - name: Build normal release kernel and UEFI test image
         run: |
           set -euo pipefail
@@ -125,7 +140,23 @@ jobs:
           header = subprocess.check_output(["readelf", "-h", "kernel-uefi.elf"], text=True)
           assert re.search(r"Class:\s+ELF64", header), "UEFI kernel is not ELF64"
           assert re.search(r"Machine:\s+Advanced Micro Devices X86-64", header), "wrong kernel architecture"
-          assert re.search(r"Type:\s+EXEC", header), "UEFI kernel must be a static executable"
+          assert re.search(r"Type:\s+DYN", header), "UEFI kernel must be an ET_DYN static PIE"
+segments = subprocess.check_output(["readelf", "-lW", "kernel-uefi.elf"], text=True)
+assert any(line.lstrip().startswith("DYNAMIC") for line in segments.splitlines()), (
+    "static PIE kernel has no PT_DYNAMIC segment"
+)
+assert not any(line.lstrip().startswith("INTERP") for line in segments.splitlines()), (
+    "static PIE kernel must not require a dynamic linker"
+)
+dynamic = subprocess.check_output(["readelf", "-dW", "kernel-uefi.elf"], text=True)
+assert "(NEEDED)" not in dynamic, "UEFI kernel must not depend on shared libraries"
+assert "(TEXTREL)" not in dynamic, "UEFI kernel must not require text relocations"
+relocations = subprocess.check_output(["readelf", "-rW", "kernel-uefi.elf"], text=True)
+relocation_types = re.findall(r"\b(R_X86_64_[A-Z0-9_]+)\b", relocations)
+assert relocation_types, "static PIE kernel has no relocation records"
+assert set(relocation_types) == {"R_X86_64_RELATIVE"}, (
+    f"UEFI loader only supports R_X86_64_RELATIVE, found {sorted(set(relocation_types))}"
+)
           segments = subprocess.check_output(["readelf", "-lW", "kernel-uefi.elf"], text=True)
           loads = [line for line in segments.splitlines() if line.lstrip().startswith("LOAD")]
           assert loads, "kernel has no PT_LOAD segments"
@@ -253,6 +284,7 @@ jobs:
             BOOTX64.EFI
             kernel-uefi.elf
             SHA256SUMS.txt
+            toolchain-versions.txt
             uefi-hardware-test.log
             uefi-debug.log
             ovmf-debug.log

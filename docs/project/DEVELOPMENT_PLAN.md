@@ -65,7 +65,7 @@ The separate [anti-cheat and Windows game compatibility plan](ANTI_CHEAT_COMPATI
 - [ ] Pass the complete GRUB 1/2/4-vCPU and UEFI/OVMF regression matrix before marking memory/process lifecycle hardening verified.
 - [ ] Keep real-hardware page-fault and SMP stress results explicitly separate from emulator evidence.
 
-### M4 — User mode and syscall boundary (early execution path implemented)
+### Existing user-mode execution and syscall boundary
 - [x] Enter ring 3 from a loaded static ELF64 `ET_EXEC` image.
 - [x] Build a bounded initial stack with `argc`, `argv`, empty `envp`, and an `AT_NULL` terminator.
 - [x] Provide bring-up syscalls for process exit, serial output, and terminal output through `int 0x80`.
@@ -75,6 +75,44 @@ The separate [anti-cheat and Windows game compatibility plan](ANTI_CHEAT_COMPATI
 - [ ] Add comprehensive user-fault containment and malformed pointer/ELF tests.
 - [x] Add bounded per-process file descriptors and user-mode file I/O for the supported VFS/FAT32 operations.
 - [ ] Support `ET_DYN`, dynamic linking, and shared libraries.
+
+### M4 — Real hardware bring-up
+
+The goal is to turn emulator-verified platform code into a repeatable, evidence-backed physical-PC bring-up process. A successful OVMF run is not physical-hardware verification.
+
+#### M4.0 — Trustworthy hardware-test baseline
+- [x] Correct UEFI CI's ELF contract for the M3.5 static-PIE kernel (ET_DYN), and assert the absence of an interpreter/shared-library dependency.
+- [x] Require the UEFI image to contain only relocation types supported by the loader.
+- [x] Capture compiler, assembler, linker, GRUB, QEMU, Python, OVMF and host versions with each hardware-test artifact.
+- [ ] Require every relevant master-branch CI check to pass before declaring the baseline clean.
+- [ ] Record one known-good artifact hash and preserve the matching serial/debug logs.
+
+#### M4.1 — Firmware table and platform-discovery reliability
+- [x] Reject truncated MADT headers, truncated known fixed-size records and trailing partial bytes.
+- [x] Exercise legacy Local APIC, x2APIC, IOAPIC and ISA interrupt-override records with synthetic host fixtures.
+- [x] Keep invalid firmware data fail-closed; do not silently treat a valid prefix as a complete topology.
+- [ ] Add independent RSDP v1/v2, RSDT/XSDT and checksum/boundary fixtures, including malformed extended-pointer fallback.
+- [ ] Validate physical firmware tables on at least two distinct UEFI implementations.
+
+#### M4.2 — Interrupt and timer platform validation
+- [ ] Add explicit host tests for MADT interrupt-source override polarity/trigger decoding and invalid flag combinations.
+- [ ] Verify IOAPIC redirection programming, masking, EOI and spurious-interrupt handling through a dedicated QEMU matrix.
+- [ ] Add MSI/MSI-X capability parsing and safe vector allocation before enabling device MSI.
+- [ ] Validate PIT, HPET and TSC-deadline selection/calibration with fallback when firmware or CPU capabilities are absent.
+- [ ] Stress timer delivery, preemption and remote wakeups under 1/2/4-vCPU load.
+
+#### M4.3 — DMA and device lifecycle
+- [ ] Formalize device resource ownership, interrupt teardown and safe unbind/rebind.
+- [ ] Add DMA allocation with explicit device address-width, alignment and boundary constraints.
+- [ ] Implement safe firmware handoff, bounded AHCI startup and disposable-image command/readback tests.
+- [ ] Improve NVMe timeout, controller reset and queue recovery behaviour.
+
+#### M4.4 — First physical hardware validation
+- [ ] Boot non-installing USB media on the documented test machine without changing internal storage.
+- [ ] Record exact machine type, firmware version, CPU topology, memory map, ACPI tables and PCI inventory.
+- [ ] Verify GOP display and external USB input independently; classify each device as discovered, initialized or functionally tested.
+- [ ] Keep storage read-only and prove that no write request reaches a physical disk.
+- [ ] Repeat the boot and publish redacted logs plus the exact image hash. One successful boot is an observation, not broad compatibility.
 
 ### M5 — Storage and services
 - [x] Document the current VFS/FAT32 boundary and unsupported writes.
@@ -128,4 +166,4 @@ The separate [anti-cheat and Windows game compatibility plan](ANTI_CHEAT_COMPATI
 - Default branch: `master`.
 - Current user-mode status: static ELF64 execution, bounded process/file syscalls, an initial process-owned GUI ABI, and the standalone ring-3 Settings app are implemented. CI checks selected syscall, file-I/O, multi-cluster FAT32, GUI malformed-request, dead-window-cleanup, Settings storage readback, and second-boot persistence cases. Settings applies accent, light/dark, contrast, and compact-row preferences to the desktop; text size remains local to Settings. Terminal and the mutable ring-3 File Explorer UI run at ring 3, with create, rename, delete, recursive copy/move, properties, search, and Vanta RLE archive actions. The GUI ABI and storage layer remain intentionally limited. This remains an early bring-up environment, not a stable application platform.
 - Current memory status: demand-paged user virtual memory is implemented and QEMU-verified (see M3); it is not hardware-verified, and file-backed pages are still loaded eagerly.
-- Current next milestone: extend user-mode fault containment beyond page faults, add robust window geometry/event-wait semantics, and extend filesystem mutation APIs with tests. Date/time settings must wait for an explicit RTC policy and tested timezone conversion. See [User-space desktop applications](../architecture/USERSPACE_GUI.md).
+- Current next milestone: M4 — Real hardware bring-up. The first PR corrects static-PIE validation, records the hardware-test toolchain, and hardens/test-drives MADT topology parsing. Emulator evidence remains separate from physical-device verification. Existing user-mode, GUI, storage, and timezone follow-up work remains tracked in its subsystem sections. See [User-space desktop applications](../architecture/USERSPACE_GUI.md) and [First controlled hardware boot](FIRST_HARDWARE_BOOT.md).

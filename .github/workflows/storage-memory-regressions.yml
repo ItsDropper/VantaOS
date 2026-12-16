@@ -34,6 +34,17 @@ jobs:
             scripts/test_partition_scan.c drivers/storage/partition_scan.c \
             -o /tmp/vantaos-partition-scan-test
           /tmp/vantaos-partition-scan-test
+      - name: Test ACPI firmware tables and interrupt routing metadata
+        run: |
+          set -euo pipefail
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            scripts/test_acpi_tables.c arch/x86_64/acpi.c \
+            arch/x86_64/acpi_aml.c -o /tmp/vantaos-acpi-tables-test
+          /tmp/vantaos-acpi-tables-test
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            scripts/test_apic_irq_flags.c arch/x86_64/apic_irq_flags.c \
+            -o /tmp/vantaos-apic-irq-flags-test
+          /tmp/vantaos-apic-irq-flags-test
       - name: Test panic formatting boundaries
         run: |
           set -euo pipefail

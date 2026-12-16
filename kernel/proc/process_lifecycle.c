@@ -384,7 +384,9 @@ int process_wait_queue_sleep_locked(process_wait_queue_t* queue,
     uint32_t pid = process_current_slot();
     if (pid == 0U || pid >= PROCESS_MAX ||
         process_is_idle_locked(pid) ||
-        process_table_records[pid].state != PROCESS_RUNNING ||
+        process_table_records[pid].owner_cpu != process_current_cpu_id() ||
+        (process_table_records[pid].state != PROCESS_RUNNING &&
+         process_table_records[pid].state != PROCESS_READY) ||
         process_table_records[pid].wait_queue != NULL)
     {
         process_table_lock_release(process_flags);
@@ -434,7 +436,11 @@ int process_wait_queue_sleep_until_locked(process_wait_queue_t* queue,
         rejection = "VANTAOS_WAIT_REJECT_PID\n";
     else if (process_is_idle_locked(pid))
         rejection = "VANTAOS_WAIT_REJECT_IDLE\n";
-    else if (process_table_records[pid].state != PROCESS_RUNNING)
+    else if (process_table_records[pid].owner_cpu !=
+             process_current_cpu_id())
+        rejection = "VANTAOS_WAIT_REJECT_OWNER\n";
+    else if (process_table_records[pid].state != PROCESS_RUNNING &&
+             process_table_records[pid].state != PROCESS_READY)
         rejection = "VANTAOS_WAIT_REJECT_STATE\n";
     else if (process_table_records[pid].wait_queue != NULL)
         rejection = "VANTAOS_WAIT_REJECT_QUEUED\n";

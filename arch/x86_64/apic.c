@@ -368,6 +368,17 @@ static int apic_initialize_ioapic_mode(void)
         return 0;
     }
 
+    uint32_t version = ioapic_read(IOAPIC_REG_VERSION);
+    uint32_t reported_maximum = (version >> 16U) & 0xFFU;
+    uint32_t maximum_redirection =
+        reported_maximum > APIC_IOAPIC_MAX_REDIRECTION_INDEX ?
+        APIC_IOAPIC_MAX_REDIRECTION_INDEX : reported_maximum;
+    if (!ioapic_mask_all(maximum_redirection))
+    {
+        serial_write("VANTAOS_APIC_IOAPIC_MASK_FAIL\n");
+        return 0;
+    }
+
     lapic_write(LAPIC_TPR, 0);
     lapic_write(LAPIC_SVR, (1U << 8) | LAPIC_SPURIOUS_VECTOR);
     uint32_t bsp_id = lapic_id();
@@ -390,17 +401,6 @@ static int apic_initialize_ioapic_mode(void)
         enabled = 1;
         serial_write("VANTAOS_APIC_X2APIC_PIC_FALLBACK_OK\n");
         return 1;
-    }
-
-    uint32_t version = ioapic_read(IOAPIC_REG_VERSION);
-    uint32_t reported_maximum = (version >> 16U) & 0xFFU;
-    uint32_t maximum_redirection =
-        reported_maximum > APIC_IOAPIC_MAX_REDIRECTION_INDEX ?
-        APIC_IOAPIC_MAX_REDIRECTION_INDEX : reported_maximum;
-    if (!ioapic_mask_all(maximum_redirection))
-    {
-        serial_write("VANTAOS_APIC_IOAPIC_MASK_FAIL\\n");
-        return 0;
     }
 
     uint8_t destination = (uint8_t)bsp_id;

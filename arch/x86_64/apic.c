@@ -357,13 +357,12 @@ static int apic_initialize_ioapic_mode(void)
     ioapic = (volatile uint32_t*)(uintptr_t)IOAPIC_MMIO_VIRTUAL;
 
     uint32_t version = ioapic_read(IOAPIC_REG_VERSION);
-    uint32_t reported_maximum = (version >> 16U) & 0xFFU;
-    if (reported_maximum > APIC_IOAPIC_MAX_REDIRECTION_INDEX)
+    uint32_t maximum_redirection = 0U;
+    if (!apic_ioapic_decode_max_redirection(version, &maximum_redirection))
     {
         serial_write("VANTAOS_APIC_IOAPIC_VERSION_INVALID\n");
         return 0;
     }
-    uint32_t maximum_redirection = reported_maximum;
     if (!ioapic_mask_all(maximum_redirection))
     {
         serial_write("VANTAOS_APIC_IOAPIC_MASK_FAIL\n");
@@ -396,11 +395,13 @@ static int apic_initialize_ioapic_mode(void)
             serial_write("VANTAOS_APIC_DESTINATION_UNSUPPORTED\n");
             return 0;
         }
+        /* Keep the 8259 quiesced until ExtINT and EOI ownership are ready. */
+        pic_mask_all();
         lapic_write(LAPIC_LVT_LINT0, 7U << 8U);
         lapic_write(LAPIC_LVT_LINT1, 1U << 16);
-        pic_restore_default_masks();
         legacy_pic_routing = 1;
         enabled = 1;
+        pic_restore_default_masks();
         serial_write("VANTAOS_APIC_X2APIC_PIC_FALLBACK_OK\n");
         return 1;
     }
@@ -498,8 +499,8 @@ int apic_fall_back_to_virtual_wire(void)
         return 0;
     }
     uint32_t version = ioapic_read(IOAPIC_REG_VERSION);
-    uint32_t maximum = (version >> 16U) & 0xFFU;
-    if (maximum > APIC_IOAPIC_MAX_REDIRECTION_INDEX ||
+    uint32_t maximum = 0U;
+    if (!apic_ioapic_decode_max_redirection(version, &maximum) ||
         !ioapic_mask_all(maximum))
     {
         if ((flags & (1ULL << 9)) != 0U)

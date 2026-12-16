@@ -358,9 +358,12 @@ static int apic_initialize_ioapic_mode(void)
 
     uint32_t version = ioapic_read(IOAPIC_REG_VERSION);
     uint32_t reported_maximum = (version >> 16U) & 0xFFU;
-    uint32_t maximum_redirection =
-        reported_maximum > APIC_IOAPIC_MAX_REDIRECTION_INDEX ?
-        APIC_IOAPIC_MAX_REDIRECTION_INDEX : reported_maximum;
+    if (reported_maximum > APIC_IOAPIC_MAX_REDIRECTION_INDEX)
+    {
+        serial_write("VANTAOS_APIC_IOAPIC_VERSION_INVALID\n");
+        return 0;
+    }
+    uint32_t maximum_redirection = reported_maximum;
     if (!ioapic_mask_all(maximum_redirection))
     {
         serial_write("VANTAOS_APIC_IOAPIC_MASK_FAIL\n");
@@ -483,13 +486,25 @@ int apic_fall_back_to_virtual_wire(void)
         return virtual_wire_active;
     uint64_t flags;
     __asm__ volatile ("pushfq; pop %0; cli" : "=r"(flags) : : "memory");
-    if (ioapic)
+    /*
+     * Do not enable PIC ExtINT while any IOAPIC route may remain live. A
+     * malformed version register outside the selector range cannot be
+     * masked safely, so leave the existing routing state untouched.
+     */
+    if (!ioapic)
     {
-        uint32_t version = ioapic_read(IOAPIC_REG_VERSION);
-        uint32_t reported_maximum = (version >> 16U) & 0xFFU;
-        uint32_t maximum = reported_maximum > APIC_IOAPIC_MAX_REDIRECTION_INDEX ?
-                           APIC_IOAPIC_MAX_REDIRECTION_INDEX : reported_maximum;
-        (void)ioapic_mask_all(maximum);
+        if ((flags & (1ULL << 9)) != 0U)
+            __asm__ volatile ("sti" ::: "memory");
+        return 0;
+    }
+    uint32_t version = ioapic_read(IOAPIC_REG_VERSION);
+    uint32_t maximum = (version >> 16U) & 0xFFU;
+    if (maximum > APIC_IOAPIC_MAX_REDIRECTION_INDEX ||
+        !ioapic_mask_all(maximum))
+    {
+        if ((flags & (1ULL << 9)) != 0U)
+            __asm__ volatile ("sti" ::: "memory");
+        return 0;
     }
     int ok = apic_program_virtual_wire();
     if (ok)

@@ -356,16 +356,6 @@ static int apic_initialize_ioapic_mode(void)
     }
     ioapic = (volatile uint32_t*)(uintptr_t)IOAPIC_MMIO_VIRTUAL;
 
-    base = read_msr(IA32_APIC_BASE_MSR);
-    if ((base & APIC_BASE_ENABLE) == 0U ||
-        (x2apic_mode && (base & APIC_BASE_X2APIC) == 0U))
-    {
-        serial_write("VANTAOS_APIC_MODE_VERIFY_FAIL base=0x");
-        serial_write_hex64(base);
-        serial_write(x2apic_mode ? " x2apic=1\n" : " x2apic=0\n");
-        return 0;
-    }
-
     uint32_t version = ioapic_read(IOAPIC_REG_VERSION);
     uint32_t reported_maximum = (version >> 16U) & 0xFFU;
     uint32_t maximum_redirection =
@@ -374,6 +364,17 @@ static int apic_initialize_ioapic_mode(void)
     if (!ioapic_mask_all(maximum_redirection))
     {
         serial_write("VANTAOS_APIC_IOAPIC_MASK_FAIL\n");
+        return 0;
+    }
+
+
+    base = read_msr(IA32_APIC_BASE_MSR);
+    if ((base & APIC_BASE_ENABLE) == 0U ||
+        (x2apic_mode && (base & APIC_BASE_X2APIC) == 0U))
+    {
+        serial_write("VANTAOS_APIC_MODE_VERIFY_FAIL base=0x");
+        serial_write_hex64(base);
+        serial_write(x2apic_mode ? " x2apic=1\n" : " x2apic=0\n");
         return 0;
     }
 

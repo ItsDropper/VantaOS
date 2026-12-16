@@ -395,6 +395,7 @@ static int apic_initialize_ioapic_mode(void)
         }
         lapic_write(LAPIC_LVT_LINT0, 7U << 8U);
         lapic_write(LAPIC_LVT_LINT1, 1U << 16);
+        pic_restore_default_masks();
         legacy_pic_routing = 1;
         enabled = 1;
         serial_write("VANTAOS_APIC_X2APIC_PIC_FALLBACK_OK\n");
@@ -409,8 +410,7 @@ static int apic_initialize_ioapic_mode(void)
         !route_isa_irq(12, 44, destination, maximum_redirection))
     {
         (void)ioapic_mask_all(maximum_redirection);
-        /* apic_initialize() will fall back to virtual-wire PIC delivery. */
-        pic_restore_default_masks();
+        /* apic_initialize() restores PIC delivery after programming LINT0. */
         serial_write("VANTAOS_APIC_IOAPIC_ROUTE_FAIL\n");
         return 0;
     }
@@ -496,8 +496,9 @@ int apic_fall_back_to_virtual_wire(void)
     {
         legacy_pic_routing = 1;
         virtual_wire_active = 1;
-        pic_restore_default_masks();
     }
+    /* Restore PIC delivery only after the ExtINT route has been programmed. */
+    pic_restore_default_masks();
     if ((flags & (1ULL << 9)) != 0U)
         __asm__ volatile ("sti" ::: "memory");
     return ok;
@@ -769,7 +770,10 @@ int apic_initialize(void)
      * topology, ...). Do not leave the BSP with a masked LINT0: that silences
      * the PIT and PS/2 keyboard completely.
      */
-    if (apic_virtual_wire_enable())
+    int virtual_wire_enabled = apic_virtual_wire_enable();
+    /* Keep PIC delivery available when IOAPIC initialization rolls back. */
+    pic_restore_default_masks();
+    if (virtual_wire_enabled)
         serial_write("VANTAOS_APIC_VIRTUAL_WIRE_OK\n");
     else
         serial_write("VANTAOS_APIC_VIRTUAL_WIRE_UNAVAILABLE\n");

@@ -9,6 +9,7 @@ on:
       - work/comprehensive-tests-docs-2026-10-15
       - work/modular-kbuild-layout-2026-10-15
       - work/m3.5-memory-process-reliability
+      - work/m4-hardware-bringup
       - feat/userspace-waitpid
   pull_request:
   workflow_dispatch:

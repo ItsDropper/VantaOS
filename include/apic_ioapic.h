@@ -20,6 +20,8 @@ typedef struct
     void (*write)(void* context, uint8_t reg, uint32_t value);
 } apic_ioapic_register_io_t;
 
+int apic_ioapic_decode_max_redirection(uint32_t version_register,
+                                         uint32_t* maximum_redirection);
 int apic_ioapic_mask_all(const apic_ioapic_register_io_t* io,
                          uint32_t maximum_redirection);
 

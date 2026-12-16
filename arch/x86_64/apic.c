@@ -367,7 +367,6 @@ static int apic_initialize_ioapic_mode(void)
         return 0;
     }
 
-
     base = read_msr(IA32_APIC_BASE_MSR);
     if ((base & APIC_BASE_ENABLE) == 0U ||
         (x2apic_mode && (base & APIC_BASE_X2APIC) == 0U))

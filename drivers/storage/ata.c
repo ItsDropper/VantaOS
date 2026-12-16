@@ -341,7 +341,7 @@ int ata_read_sectors(
     if (!ata_wait_not_busy(&active_channel))
     {
 #ifdef VANTAOS_SELF_TEST
-        serial_write("VANTAOS_ATA_WRITE_FAIL_SELECT_BUSY\\n");
+        serial_write("VANTAOS_ATA_WRITE_FAIL_SELECT_BUSY\n");
 #endif
         return 0;
     }
@@ -410,14 +410,14 @@ int ata_write_sectors(uint32_t lba, uint8_t count, const void* buffer)
         if (!ata_wait_not_busy(&active_channel))
         {
 #ifdef VANTAOS_SELF_TEST
-            serial_write("VANTAOS_ATA_WRITE_FAIL_SECTOR_BUSY\\n");
+            serial_write("VANTAOS_ATA_WRITE_FAIL_SECTOR_BUSY\n");
 #endif
             return 0;
         }
         if (!ata_wait_data(&active_channel))
         {
 #ifdef VANTAOS_SELF_TEST
-            serial_write("VANTAOS_ATA_WRITE_FAIL_SECTOR_DRQ\\n");
+            serial_write("VANTAOS_ATA_WRITE_FAIL_SECTOR_DRQ\n");
 #endif
             return 0;
         }
@@ -439,7 +439,7 @@ int ata_write_sectors(uint32_t lba, uint8_t count, const void* buffer)
     if (!ata_wait_not_busy(&active_channel))
     {
 #ifdef VANTAOS_SELF_TEST
-        serial_write("VANTAOS_ATA_WRITE_FAIL_COMPLETE\\n");
+        serial_write("VANTAOS_ATA_WRITE_FAIL_COMPLETE\n");
 #endif
         return 0;
     }
@@ -448,7 +448,7 @@ int ata_write_sectors(uint32_t lba, uint8_t count, const void* buffer)
     if (!ata_wait_not_busy(&active_channel))
     {
 #ifdef VANTAOS_SELF_TEST
-        serial_write("VANTAOS_ATA_WRITE_FAIL_FLUSH\\n");
+        serial_write("VANTAOS_ATA_WRITE_FAIL_FLUSH\n");
 #endif
         return 0;
     }

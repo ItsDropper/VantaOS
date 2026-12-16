@@ -422,8 +422,9 @@ static int apic_initialize_ioapic_mode(void)
         !route_isa_irq(1, 33, destination, maximum_redirection) ||
         !route_isa_irq(12, 44, destination, maximum_redirection))
     {
-        (void)ioapic_mask_all(maximum_redirection);
-        /* apic_initialize() restores PIC delivery after programming LINT0. */
+        if (!ioapic_mask_all(maximum_redirection))
+            ioapic_state_unsafe = 1;
+        /* apic_initialize() restores PIC delivery only after safe masking. */
         serial_write("VANTAOS_APIC_IOAPIC_ROUTE_FAIL\n");
         return 0;
     }
@@ -512,6 +513,7 @@ int apic_fall_back_to_virtual_wire(void)
     if (!apic_ioapic_decode_max_redirection(version, &maximum) ||
         !ioapic_mask_all(maximum))
     {
+        ioapic_state_unsafe = 1;
         if ((flags & (1ULL << 9)) != 0U)
             __asm__ volatile ("sti" ::: "memory");
         return 0;

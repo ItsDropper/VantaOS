@@ -409,7 +409,9 @@ static int apic_initialize_ioapic_mode(void)
         !route_isa_irq(12, 44, destination, maximum_redirection))
     {
         (void)ioapic_mask_all(maximum_redirection);
-        serial_write("VANTAOS_APIC_IOAPIC_ROUTE_FAIL\n");
+        /* apic_initialize() will fall back to virtual-wire PIC delivery. */
+        pic_restore_default_masks();
+        serial_write("VANTAOS_APIC_IOAPIC_ROUTE_FAIL\\n");
         return 0;
     }
 

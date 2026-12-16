@@ -805,8 +805,18 @@ int apic_initialize(void)
         return 0;
     }
     int virtual_wire_enabled = apic_virtual_wire_enable();
-    /* Keep direct-PIC or configured virtual-wire delivery available. */
-    pic_restore_default_masks();
+    if (virtual_wire_enabled ||
+        !cpu_has_apic() ||
+        (read_msr(IA32_APIC_BASE_MSR) & APIC_BASE_ENABLE) == 0U)
+    {
+        /* No active local APIC means the 8259 drives INTR directly. */
+        pic_restore_default_masks();
+    }
+    else
+    {
+        /* An enabled APIC with no confirmed ExtINT route must stay quiesced. */
+        pic_mask_all();
+    }
     if (virtual_wire_enabled)
         serial_write("VANTAOS_APIC_VIRTUAL_WIRE_OK\n");
     else

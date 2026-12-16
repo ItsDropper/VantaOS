@@ -411,7 +411,7 @@ static int apic_initialize_ioapic_mode(void)
         (void)ioapic_mask_all(maximum_redirection);
         /* apic_initialize() will fall back to virtual-wire PIC delivery. */
         pic_restore_default_masks();
-        serial_write("VANTAOS_APIC_IOAPIC_ROUTE_FAIL\\n");
+        serial_write("VANTAOS_APIC_IOAPIC_ROUTE_FAIL\n");
         return 0;
     }
 

@@ -1507,7 +1507,7 @@ jobs:
             # Allow QEMU's serial file to flush after timeout sends SIGTERM.
             sleep 1
 
-            if grep -Eq '^VANTAOS_[A-Z0-9_]*_FAIL' "$log"; then
+            if grep -Eq '^VANTAOS_[A-Z0-9_]*_FAIL($|[[:space:]])' "$log"; then
               echo "A kernel self-test emitted a failure marker at ${memory} MiB."
               cat "$log"
               exit 1
@@ -1628,7 +1628,7 @@ jobs:
           fi
 
           sleep 1
-          if grep -Eq '^VANTAOS_[A-Z0-9_]*_FAIL' "$log"; then
+          if grep -Eq '^VANTAOS_[A-Z0-9_]*_FAIL($|[[:space:]])' "$log"; then
             echo "A UEFI/kernel self-test emitted a failure marker."
             cat "$log"
             exit 1
@@ -1757,7 +1757,7 @@ jobs:
             exit 1
           fi
           sleep 1
-          if grep -Eq '^VANTAOS_[A-Z0-9_]*_FAIL' "$log"; then
+          if grep -Eq '^VANTAOS_[A-Z0-9_]*_FAIL($|[[:space:]])' "$log"; then
             echo "x2APIC QEMU boot emitted a failure marker."
             cat "$log"
             exit 1

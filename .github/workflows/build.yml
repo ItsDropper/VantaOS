@@ -452,6 +452,12 @@ jobs:
             kernel/device.c -o /tmp/vantaos-block-device-test
           /tmp/vantaos-block-device-test
 
+      - name: Test ATA command completion status semantics
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            scripts/test_ata_status.c -o /tmp/vantaos-ata-status-test
+          /tmp/vantaos-ata-status-test
+
       - name: Test ATA LBA28 request bounds
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -Iinclude \

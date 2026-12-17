@@ -1614,20 +1614,20 @@ jobs:
           cp "$vars_template" OVMF_VARS.fd
 
           log=uefi-boot.log
+          # ATA currently registers the first identified disk only. Keep the
+          # writable data volume on primary master; OVMF can discover the
+          # EFI system partition on the secondary IDE device.
           set +e
           timeout 20s qemu-system-x86_64 \
+            -display none \
             -machine pc \
             -cpu max \
             -smp 2 \
             -m 512M \
             -drive if=pflash,format=raw,readonly=on,file="$code_firmware" \
             -drive if=pflash,format=raw,file=OVMF_VARS.fd \
-            # ATA currently registers the first identified disk only. Keep the
-            # writable data volume on primary master; OVMF can discover the
-            # EFI system partition on the secondary IDE device.
             -drive file=vantaos.img,format=raw,if=ide,index=0 \
             -drive file=VantaOS-UEFI.img,format=raw,if=ide,index=1 \
-            -display none \
             -serial "file:$log" \
             -monitor none \
             -no-reboot

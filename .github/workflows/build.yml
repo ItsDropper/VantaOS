@@ -321,6 +321,12 @@ jobs:
             -o /tmp/vantaos-dma-contract-test
           /tmp/vantaos-dma-contract-test
 
+      - name: Test NVMe controller timeout arithmetic
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            scripts/test_nvme_timeout.c -o /tmp/vantaos-nvme-timeout-test
+          /tmp/vantaos-nvme-timeout-test
+
       - name: Test kernel mutex API contract
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -Iinclude \

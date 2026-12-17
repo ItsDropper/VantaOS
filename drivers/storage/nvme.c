@@ -16,6 +16,7 @@
 #include "spinlock.h"
 #include "storage_driver.h"
 #include "timer.h"
+#include "nvme_timeout.h"
 
 #include <stdint.h>
 #include <stddef.h>
@@ -201,8 +202,9 @@ static int wait_ready(nvme_controller_t* c, int ready)
             return 0;
 
         if (clock_available) {
-            if (timer_get_uptime_ms() - start_ms >=
-                (c->timeout_ms ? c->timeout_ms : NVME_DEFAULT_TIMEOUT_MS))
+            if (nvme_timeout_expired(start_ms, timer_get_uptime_ms(),
+                                 c->timeout_ms ? c->timeout_ms :
+                                 NVME_DEFAULT_TIMEOUT_MS))
                 break;
         } else if (++spins >= NVME_WAIT_LIMIT) {
             break;
@@ -570,8 +572,9 @@ static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if ((status_phase & 1U) != c->io_phase) {
             if (clock_available) {
-                if (timer_get_uptime_ms() - start_ms >=
-                    (c->timeout_ms ? c->timeout_ms : NVME_DEFAULT_TIMEOUT_MS))
+                if (nvme_timeout_expired(start_ms, timer_get_uptime_ms(),
+                                     c->timeout_ms ? c->timeout_ms :
+                                     NVME_DEFAULT_TIMEOUT_MS))
                     break;
             } else if (++spins >= NVME_WAIT_LIMIT) {
                 break;
@@ -845,7 +848,7 @@ static storage_probe_result_t nvme_probe(const struct pci_device* pci)
     uint64_t cap = mmio_read64(c->registers, 0x00U);
     uint32_t max_entries = (uint32_t)(cap & 0xFFFFU) + 1U;
     uint32_t timeout_units = (uint32_t)((cap >> 24) & 0xFFU);
-    c->timeout_ms = timeout_units ? timeout_units * 500U : NVME_DEFAULT_TIMEOUT_MS;
+    c->timeout_ms = nvme_timeout_ms_from_cap(cap);
     uint32_t stride_shift = (uint32_t)((cap >> 32) & 0x0FU);
     uint32_t minimum_page_shift = (uint32_t)((cap >> 48) & 0x0FU);
     uint32_t command_sets = (uint32_t)((cap >> 37) & 0xFFU);

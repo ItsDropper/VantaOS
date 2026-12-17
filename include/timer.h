@@ -51,9 +51,9 @@ uint32_t timer_get_frequency(void);
 uint64_t timer_get_uptime_ms(void);
 
 /*
- * Returns TSC-backed monotonic milliseconds when calibration succeeded.
- * Unlike timer_get_uptime_ms(), this source advances with IF clear and is
- * suitable for bounded hardware waits performed under IRQ-save locks.
+ * Returns monotonic milliseconds for bounded hardware waits. With IF clear,
+ * uses calibrated TSC time so IRQ-save critical sections still make progress;
+ * with IF set, uses the ordinary tick clock.
  */
 uint64_t timer_get_monotonic_ms(void);
 

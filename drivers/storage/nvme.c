@@ -183,8 +183,10 @@ static inline void mmio_write64(volatile uint8_t* base, uint32_t offset,
 static int wait_ready(nvme_controller_t* c, int ready)
 {
     const uint64_t start_ms = timer_get_uptime_ms();
-    const int clock_available = (timer_tsc_ticks_per_second() != 0U || timer_irq_ticks() != 0U);
-    uint32_t spins = 0U;
+    uint64_t last_ms = start_ms;
+    uint32_t stalled_spins = 0U;
+    const uint32_t timeout_ms = c->timeout_ms ? c->timeout_ms :
+                               NVME_TIMEOUT_DEFAULT_MS;
 
     for (;;) {
         uint32_t status = mmio_read32(c->registers, 0x1CU);
@@ -200,16 +202,34 @@ static int wait_ready(nvme_controller_t* c, int ready)
         }
         if (ready && (status & NVME_CSTS_CFS))
             return 0;
-
-        if (clock_available) {
-            if (nvme_timeout_expired(start_ms, timer_get_uptime_ms(),
-                                 c->timeout_ms ? c->timeout_ms :
-                                 NVME_TIMEOUT_DEFAULT_MS))
-                break;
-        } else if (++spins >= NVME_WAIT_LIMIT) {
+        if (nvme_wait_deadline_expired(start_ms, timeout_ms,
+                                       &last_ms, &stalled_spins))
             break;
-        }
         __asm__ volatile ("pause");
+    }
+    return 0;
+}
+
+static int nvme_wait_deadline_expired(uint64_t start_ms,
+                                        uint32_t timeout_ms,
+                                        uint64_t* last_ms,
+                                        uint32_t* stalled_spins)
+{
+    uint64_t now_ms = timer_get_uptime_ms();
+    if (nvme_timeout_expired(start_ms, now_ms, timeout_ms))
+        return 1;
+
+    /*
+     * A timer source may stop after initialization. Keep a bounded fallback
+     * so a dead monotonic clock cannot turn a controller wait into an infinite
+     * loop. The fallback is only used while the reported clock is unchanged.
+     */
+    if (now_ms == *last_ms) {
+        if (++(*stalled_spins) >= NVME_WAIT_LIMIT)
+            return 1;
+    } else {
+        *last_ms = now_ms;
+        *stalled_spins = 0U;
     }
     return 0;
 }
@@ -258,9 +278,15 @@ static int wait_completion(nvme_controller_t* c, int admin,
                                           c->io_completion_doorbell;
 
     const uint64_t start_ms = timer_get_uptime_ms();
-    const int clock_available = timer_get_frequency() != 0U;
-    uint32_t spins = 0U;
+    uint64_t last_ms = start_ms;
+    uint32_t stalled_spins = 0U;
+    const uint32_t timeout_ms = c->timeout_ms ? c->timeout_ms :
+                               NVME_TIMEOUT_DEFAULT_MS;
     for (;;) {
+        if (nvme_wait_deadline_expired(start_ms, timeout_ms,
+                                       &last_ms, &stalled_spins))
+            break;
+
         nvme_completion_t completion;
         uint16_t status_phase = queue[*head].status_phase;
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
@@ -272,13 +298,15 @@ static int wait_completion(nvme_controller_t* c, int admin,
             completion.command_id = queue[*head].command_id;
             completion.status_phase = status_phase;
             if (completion.command_id != command_id) {
-                c->failed = 1;
+                c->failed = 1U;
                 return 0;
             }
-            if (result) *result = completion.result;
-            uint16_t status = completion.status_phase >> 1;
+            if (result)
+                *result = completion.result;
+            uint16_t status = completion.status_phase >> 1U;
             *head = (uint16_t)((*head + 1U) % c->queue_depth);
-            if (*head == 0) *phase ^= 1U;
+            if (*head == 0U)
+                *phase ^= 1U;
             *doorbell = *head;
             __asm__ volatile ("" ::: "memory");
             if (status != 0U) {
@@ -288,15 +316,8 @@ static int wait_completion(nvme_controller_t* c, int admin,
             return 1;
         }
         if (c->failed || (mmio_read32(c->registers, 0x1CU) & NVME_CSTS_CFS)) {
-            c->failed = 1;
+            c->failed = 1U;
             return 0;
-        }
-        if (clock_available) {
-            if (timer_get_uptime_ms() - start_ms >=
-                (c->timeout_ms ? c->timeout_ms : NVME_DEFAULT_TIMEOUT_MS))
-                break;
-        } else if (++spins >= NVME_WAIT_LIMIT) {
-            break;
         }
         __asm__ volatile ("pause");
     }
@@ -557,28 +578,27 @@ static void prepare_io_command(nvme_controller_t* c, nvme_namespace_t* ns,
 static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
 {
     uint32_t completed = 0U;
-    uint32_t spins = 0U;
     const uint64_t start_ms = timer_get_uptime_ms();
-    const int clock_available = timer_get_frequency() != 0U;
+    uint64_t last_ms = start_ms;
+    uint32_t stalled_spins = 0U;
+    const uint32_t timeout_ms = c->timeout_ms ? c->timeout_ms :
+                               NVME_TIMEOUT_DEFAULT_MS;
     volatile nvme_completion_t* queue =
         (volatile nvme_completion_t*)c->io_completion.virtual_address;
+
     while (completed < pending) {
+        if (nvme_wait_deadline_expired(start_ms, timeout_ms,
+                                       &last_ms, &stalled_spins))
+            break;
         if (mmio_read32(c->registers, 0x1CU) & NVME_CSTS_CFS) {
             c->failed = 1U;
             return 0;
         }
+
         nvme_completion_t completion;
         uint16_t status_phase = queue[c->io_head].status_phase;
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if ((status_phase & 1U) != c->io_phase) {
-            if (clock_available) {
-                if (nvme_timeout_expired(start_ms, timer_get_uptime_ms(),
-                                     c->timeout_ms ? c->timeout_ms :
-                                     NVME_DEFAULT_TIMEOUT_MS))
-                    break;
-            } else if (++spins >= NVME_WAIT_LIMIT) {
-                break;
-            }
             __asm__ volatile ("pause");
             continue;
         }
@@ -589,7 +609,7 @@ static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
         completion.command_id = queue[c->io_head].command_id;
         completion.status_phase = status_phase;
         nvme_io_slot_t* found = 0;
-        for (uint32_t i = 0; i < NVME_IO_SLOTS; ++i) {
+        for (uint32_t i = 0U; i < NVME_IO_SLOTS; ++i) {
             nvme_io_slot_t* candidate = &c->io_slots[i];
             if (candidate->active && !candidate->completed &&
                 candidate->command_id == completion.command_id) {
@@ -602,14 +622,13 @@ static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
             return 0;
         }
         found->completed = 1U;
-        found->success = ((completion.status_phase >> 1) == 0U);
+        found->success = ((completion.status_phase >> 1U) == 0U);
         ++completed;
         c->io_head = (uint16_t)((c->io_head + 1U) % c->queue_depth);
-        if (c->io_head == 0U) c->io_phase ^= 1U;
+        if (c->io_head == 0U)
+            c->io_phase ^= 1U;
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         *c->io_completion_doorbell = c->io_head;
-        if (!clock_available)
-            ++spins;
     }
     if (completed != pending) {
         c->failed = 1U;

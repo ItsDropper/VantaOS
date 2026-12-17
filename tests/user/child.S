@@ -10,18 +10,9 @@
 .type _start, @function
 
 _start:
-    /*
-     * hello.S optionally passes a third argument containing the parent's IPC
-     * endpoint capability. The child-program ABI test only consumes argv[1],
-     * but must accept both the IPC-enabled and fallback launch forms.
-     */
-    movq (%rsp), %rax
-    cmpq $2, %rax
-    je argument_count_valid
-    cmpq $3, %rax
+    cmpq $2, (%rsp)
     jne child_fail
 
-argument_count_valid:
     /* Verify the second argument survived the user-to-kernel-to-user copy. */
     mov 16(%rsp), %rdi
     lea expected_argument(%rip), %rsi

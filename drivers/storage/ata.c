@@ -10,6 +10,7 @@
 #include "device.h"
 #include "spinlock.h"
 #include "ata_lba28.h"
+#include "ata_status.h"
 #include "serial.h"
 
 #define ATA_CMD_IDENTIFY 0xEC
@@ -17,10 +18,6 @@
 #define ATA_CMD_WRITE_PIO 0x30
 #define ATA_CMD_CACHE_FLUSH 0xE7
 
-#define ATA_STATUS_BSY   0x80
-#define ATA_STATUS_DRQ   0x08
-#define ATA_STATUS_ERR   0x01
-#define ATA_STATUS_DF    0x20
 
 typedef struct
 {
@@ -113,6 +110,40 @@ static int ata_wait_not_busy(const ata_channel_t* channel)
         }
 
         last_status = status;
+        return 1;
+    }
+
+    last_status = inb(channel->base + 7);
+    last_error = inb(channel->base + 1);
+    return 0;
+}
+
+static int ata_wait_command_complete(const ata_channel_t* channel)
+{
+    for (unsigned int i = 0; i < 1000000; i++)
+    {
+        uint8_t status = inb(channel->base + 7);
+
+        /* BSY makes all other status bits transitional and unreliable. */
+        if (status & ATA_STATUS_BSY)
+            continue;
+
+        if (status & (ATA_STATUS_ERR | ATA_STATUS_DF))
+        {
+            last_status = status;
+            last_error = inb(channel->base + 1);
+            return 0;
+        }
+
+        /*
+         * A PIO data request is not command completion. In particular,
+         * do not issue FLUSH CACHE while the final WRITE PIO DRQ is active.
+         */
+        if (status & ATA_STATUS_DRQ)
+            continue;
+
+        last_status = status;
+        last_error = 0;
         return 1;
     }
 
@@ -244,13 +275,14 @@ static block_status_t ata_block_flush(block_device_t* device)
     if (!available)
         return BLOCK_STATUS_NOT_READY;
     uint64_t flags = spinlock_lock_irqsave(&ata_io_lock);
-    if (!ata_wait_not_busy(&active_channel))
+    if (!ata_wait_command_complete(&active_channel))
     {
         spinlock_unlock_irqrestore(&ata_io_lock, flags);
         return BLOCK_STATUS_IO_ERROR;
     }
     outb(active_channel.base + 7, ATA_CMD_CACHE_FLUSH);
-    int ok = ata_wait_not_busy(&active_channel);
+    ata_wait_400ns(&active_channel);
+    int ok = ata_wait_command_complete(&active_channel);
     spinlock_unlock_irqrestore(&ata_io_lock, flags);
     return ok ? BLOCK_STATUS_OK : BLOCK_STATUS_IO_ERROR;
 }
@@ -462,16 +494,18 @@ int ata_write_sectors(uint32_t lba, uint8_t count, const void* buffer)
         ata_wait_400ns(&active_channel);
     }
 
-    if (!ata_wait_not_busy(&active_channel))
+    if (!ata_wait_command_complete(&active_channel))
     {
 #ifdef VANTAOS_SELF_TEST
         serial_write("VANTAOS_ATA_WRITE_FAIL_COMPLETE\n");
+        ata_diag_flush_failure();
 #endif
         return 0;
     }
 
     outb(active_channel.base + 7, ATA_CMD_CACHE_FLUSH);
-    if (!ata_wait_not_busy(&active_channel))
+    ata_wait_400ns(&active_channel);
+    if (!ata_wait_command_complete(&active_channel))
     {
 #ifdef VANTAOS_SELF_TEST
         serial_write("VANTAOS_ATA_WRITE_FAIL_FLUSH\n");

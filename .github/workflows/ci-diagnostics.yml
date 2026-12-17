@@ -1,0 +1,99 @@
+name: VantaOS CI diagnostics
+
+on:
+  workflow_run:
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: vantaos-ci-diagnostics-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    if: >-
+      github.event.workflow_run.name != 'VantaOS CI diagnostics' &&
+      github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out trusted diagnostics tooling
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Collect failed job metadata and raw logs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" --paginate > failed-jobs.json
+          gh run view "$RUN_ID" --repo "$GH_REPO" --log-failed > failed-jobs.log 2>log-download.stderr || true
+          if [ ! -s failed-jobs.log ]; then
+            printf 'GitHub CLI could not retrieve failed-job logs.\\n' > failed-jobs.log
+            cat log-download.stderr >> failed-jobs.log || true
+          fi
+
+      - name: Build evidence-based diagnosis
+        env:
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci_diagnostics.py \\
+            --logs failed-jobs.log \\
+            --jobs-json failed-jobs.json \\
+            --summary ci-diagnostics.md \\
+            --json ci-diagnostics.json \\
+            --run-url "$RUN_URL"
+          cat ci-diagnostics.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preserve diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vantaos-ci-diagnostics
+          path: |
+            failed-jobs.log
+            failed-jobs.json
+            log-download.stderr
+            ci-diagnostics.md
+            ci-diagnostics.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Publish diagnosis to the originating pull request
+        if: >-
+          github.event.workflow_run.event == 'pull_request' &&
+          github.event.workflow_run.head_repository.full_name == github.repository &&
+          github.event.workflow_run.pull_requests[0].number != null
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('ci-diagnostics.md', 'utf8');
+            const pr = context.payload.workflow_run.pull_requests[0].number;
+            const marker = '<!-- vantaos-ci-diagnostics -->';
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner, repo: context.repo.repo, issue_number: pr, per_page: 100
+            });
+            const previous = comments.find(c =>
+              c.user?.type === 'Bot' && c.body?.includes(marker)
+            );
+            if (previous) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                comment_id: previous.id, body
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: pr, body
+              });
+            }

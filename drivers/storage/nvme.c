@@ -181,6 +181,11 @@ static inline void mmio_write64(volatile uint8_t* base, uint32_t offset,
     __asm__ volatile ("" ::: "memory");
 }
 
+static int nvme_wait_deadline_expired(uint64_t start_ms,
+                                        uint32_t timeout_ms,
+                                        uint64_t* last_ms,
+                                        uint32_t* stalled_spins);
+
 static int wait_ready(nvme_controller_t* c, int ready)
 {
     const uint64_t start_ms = timer_get_uptime_ms();

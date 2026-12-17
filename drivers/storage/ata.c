@@ -12,11 +12,14 @@
 #include "ata_lba28.h"
 #include "ata_status.h"
 #include "serial.h"
+#include "timer.h"
 
 #define ATA_CMD_IDENTIFY 0xEC
 #define ATA_CMD_READ_PIO 0x20
 #define ATA_CMD_WRITE_PIO 0x30
 #define ATA_CMD_CACHE_FLUSH 0xE7
+#define ATA_COMMAND_TIMEOUT_SECONDS 30U
+#define ATA_COMMAND_FALLBACK_POLL_LIMIT 1000000000ULL
 
 
 typedef struct
@@ -118,33 +121,66 @@ static int ata_wait_not_busy(const ata_channel_t* channel)
     return 0;
 }
 
+static uint64_t ata_read_tsc_counter(void)
+{
+    uint32_t low;
+    uint32_t high;
+    __asm__ volatile ("rdtsc" : "=a"(low), "=d"(high));
+    return ((uint64_t)high << 32) | low;
+}
+
 static int ata_wait_command_complete(const ata_channel_t* channel)
 {
-    for (unsigned int i = 0; i < 1000000; i++)
+    /*
+     * FLUSH CACHE may legitimately take seconds. A tight million-iteration
+     * loop is not a hardware timeout and expires almost immediately on fast
+     * CPUs. Use the PIT-calibrated TSC so the deadline advances while the
+     * ATA I/O lock has interrupts disabled.
+     */
+    const uint64_t tsc_rate = timer_tsc_ticks_per_second();
+    const uint64_t start = ata_read_tsc_counter();
+    const uint64_t timeout_ticks =
+        tsc_rate != 0U && tsc_rate <= UINT64_MAX / ATA_COMMAND_TIMEOUT_SECONDS ?
+        tsc_rate * ATA_COMMAND_TIMEOUT_SECONDS : UINT64_MAX;
+    uint64_t fallback_polls = 0U;
+
+    for (;;)
     {
         uint8_t status = inb(channel->base + 7);
 
         /* BSY makes all other status bits transitional and unreliable. */
-        if (status & ATA_STATUS_BSY)
-            continue;
-
-        if (status & (ATA_STATUS_ERR | ATA_STATUS_DF))
+        if ((status & ATA_STATUS_BSY) == 0U)
         {
-            last_status = status;
-            last_error = inb(channel->base + 1);
-            return 0;
+            if (status & (ATA_STATUS_ERR | ATA_STATUS_DF))
+            {
+                last_status = status;
+                last_error = inb(channel->base + 1);
+                return 0;
+            }
+
+            /*
+             * A PIO data request is not command completion. In particular,
+             * do not issue FLUSH CACHE while the final WRITE PIO DRQ is active.
+             */
+            if (ata_status_command_complete(status))
+            {
+                last_status = status;
+                last_error = 0;
+                return 1;
+            }
         }
 
-        /*
-         * A PIO data request is not command completion. In particular,
-         * do not issue FLUSH CACHE while the final WRITE PIO DRQ is active.
-         */
-        if (!ata_status_command_complete(status))
-            continue;
+        if (tsc_rate != 0U)
+        {
+            if (ata_read_tsc_counter() - start >= timeout_ticks)
+                break;
+        }
+        else if (++fallback_polls >= ATA_COMMAND_FALLBACK_POLL_LIMIT)
+        {
+            break;
+        }
 
-        last_status = status;
-        last_error = 0;
-        return 1;
+        __asm__ volatile ("pause" ::: "memory");
     }
 
     last_status = inb(channel->base + 7);
@@ -277,12 +313,23 @@ static block_status_t ata_block_flush(block_device_t* device)
     uint64_t flags = spinlock_lock_irqsave(&ata_io_lock);
     if (!ata_wait_command_complete(&active_channel))
     {
+#ifdef VANTAOS_SELF_TEST
+        serial_write("VANTAOS_ATA_FLUSH_PRECONDITION_FAIL\n");
+        ata_diag_flush_failure();
+#endif
         spinlock_unlock_irqrestore(&ata_io_lock, flags);
         return BLOCK_STATUS_IO_ERROR;
     }
     outb(active_channel.base + 7, ATA_CMD_CACHE_FLUSH);
     ata_wait_400ns(&active_channel);
     int ok = ata_wait_command_complete(&active_channel);
+#ifdef VANTAOS_SELF_TEST
+    if (!ok)
+    {
+        serial_write("VANTAOS_ATA_FLUSH_COMMAND_FAIL\n");
+        ata_diag_flush_failure();
+    }
+#endif
     spinlock_unlock_irqrestore(&ata_io_lock, flags);
     return ok ? BLOCK_STATUS_OK : BLOCK_STATUS_IO_ERROR;
 }
@@ -503,16 +550,11 @@ int ata_write_sectors(uint32_t lba, uint8_t count, const void* buffer)
         return 0;
     }
 
-    outb(active_channel.base + 7, ATA_CMD_CACHE_FLUSH);
-    ata_wait_400ns(&active_channel);
-    if (!ata_wait_command_complete(&active_channel))
-    {
-#ifdef VANTAOS_SELF_TEST
-        serial_write("VANTAOS_ATA_WRITE_FAIL_FLUSH\n");
-        ata_diag_flush_failure();
-#endif
-        return 0;
-    }
+    /*
+     * The block layer owns durability ordering and calls ops->flush after
+     * the write. Do not issue FLUSH CACHE here as well: that duplicated every
+     * filesystem flush and made one sector write perform two device flushes.
+     */
 
     return 1;
 }

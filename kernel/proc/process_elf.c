@@ -32,6 +32,26 @@
 #define USER_STACK_RESERVE_SIZE ((uintptr_t)USER_STACK_RESERVE_PAGES * PAGE_SIZE)
 #define IDENTITY_MAP_LIMIT 0x40000000ULL
 
+#ifdef VANTAOS_SELF_TEST
+static void serial_write_size(const char* label, size_t value)
+{
+    char digits[24];
+    size_t count = 0U;
+    do
+    {
+        digits[count++] = (char)('0' + value % 10U);
+        value /= 10U;
+    } while (value != 0U && count < sizeof(digits));
+    serial_write(label);
+    while (count != 0U)
+    {
+        char digit = digits[--count];
+        serial_write_bytes(&digit, 1U);
+    }
+    serial_write("\n");
+}
+#endif
+
 typedef struct __attribute__((packed)) elf64_header
 {
     uint8_t ident[16];
@@ -226,6 +246,16 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
     uint8_t* retained_image = (uint8_t*)kmalloc(image_size);
     if (!retained_image)
     {
+#ifdef VANTAOS_SELF_TEST
+        serial_write_size("VANTAOS_ELF_ALLOC_DIAG image_bytes=", image_size);
+        serial_write_size("VANTAOS_ELF_ALLOC_DIAG heap_total=", heap_get_total_size());
+        serial_write_size("VANTAOS_ELF_ALLOC_DIAG heap_used=", heap_get_used_size());
+        serial_write_size("VANTAOS_ELF_ALLOC_DIAG heap_free=", heap_get_free_size());
+        serial_write_size("VANTAOS_ELF_ALLOC_DIAG heap_largest_free=",
+                          heap_get_largest_free_block());
+        serial_write_size("VANTAOS_ELF_ALLOC_DIAG pmm_free_blocks=",
+                          pmm_get_free_blocks());
+#endif
         serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_05\n");
         return -12;
     }

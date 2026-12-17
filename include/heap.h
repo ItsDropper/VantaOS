@@ -22,6 +22,7 @@ void kfree(void* ptr);
 size_t heap_get_total_size(void);
 size_t heap_get_used_size(void);
 size_t heap_get_free_size(void);
+size_t heap_get_largest_free_block(void);
 int heap_is_initialized(void);
 
 #endif

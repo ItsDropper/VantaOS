@@ -158,6 +158,11 @@ typedef struct
     block_device_t block;
 } ahci_port_t;
 
+_Static_assert(sizeof(ahci_fis_h2d_t) == 20U, "AHCI Register H2D FIS layout");
+_Static_assert(sizeof(ahci_command_header_t) == 32U, "AHCI command header layout");
+_Static_assert(offsetof(ahci_command_table_t, prdt) == 128U,
+               "AHCI PRDT must begin at command-table offset 0x80");
+
 typedef struct
 {
     const struct pci_device* pci;
@@ -682,6 +687,7 @@ static int ahci_prepare_controller(const struct pci_device* pci,
     volatile uint8_t* full = 0;
     uint32_t cap;
     uint32_t cap2;
+    uint32_t ghc;
     uint32_t ports;
     uint32_t version;
     uint32_t port_count;
@@ -720,6 +726,7 @@ static int ahci_prepare_controller(const struct pci_device* pci,
 
     cap = ahci_read32(global, AHCI_REG_CAP);
     cap2 = ahci_read32(global, AHCI_REG_CAP2);
+    ghc = ahci_read32(global, AHCI_REG_GHC);
     ports = ahci_read32(global, AHCI_REG_PI);
     version = ahci_read32(global, AHCI_REG_VS);
     port_count = (cap & 0x1FU) + 1U;
@@ -727,7 +734,7 @@ static int ahci_prepare_controller(const struct pci_device* pci,
                     (uint64_t)port_count * AHCI_PORT_SIZE;
 
     if (cap == 0U || cap == UINT32_MAX || cap2 == UINT32_MAX ||
-        ports == UINT32_MAX || version == 0U || version == UINT32_MAX ||
+        ghc == UINT32_MAX || ports == UINT32_MAX || version == 0U || version == UINT32_MAX ||
         port_count == 0U || port_count > AHCI_MAX_PORTS ||
         (ports & (port_count == 32U ? 0U : ~((1U << port_count) - 1U))) ||
         required_span > SIZE_MAX ||
@@ -735,7 +742,11 @@ static int ahci_prepare_controller(const struct pci_device* pci,
         goto fail_unmap_global;
 
     if (!mmio_unmap_region((void*)global, (size_t)AHCI_ABAR_PORT_BASE))
+    {
+        if (!(command & 0x0002U))
+            pci_write_config16(pci, 0x04U, command);
         return 0;
+    }
     global = 0;
 
     full = (volatile uint8_t*)mmio_map_region(bar, (size_t)required_span);

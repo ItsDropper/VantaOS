@@ -227,7 +227,7 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
     if (!retained_image)
     {
         serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_05\n");
-        return -1;
+        return -12;
     }
     for (size_t i = 0U; i < image_size; i++)
         retained_image[i] = bytes[i];

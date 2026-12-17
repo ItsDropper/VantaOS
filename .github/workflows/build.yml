@@ -1801,6 +1801,7 @@ jobs:
           retention-days: 14
 
       - name: Test CI diagnostic classifier
+        if: always()
         run: python3 -m unittest discover -s scripts -p 'test_ci_diagnostics.py'
 
       - name: Generate failure evidence report
@@ -1810,17 +1811,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          find . -type f \\( -name '*.log' -o -name '*stderr*' \\) -not -path './.git/*' -print0 |
+          find . -type f \( -name '*.log' -o -name '*stderr*' \) -not -path './.git/*' -print0 |
             sort -z |
             while IFS= read -r -d '' file; do
-              printf '\\n===== %s =====\\n' "$file"
+              printf '\n===== %s =====\n' "$file"
               cat "$file" 2>/dev/null || true
             done > ci-run-logs.txt
-          printf '{"jobs":[{"name":"build","conclusion":"%s"}]}\\n' "$JOB_STATUS" > ci-jobs.json
-          python3 scripts/ci_diagnostics.py \\
-            --logs ci-run-logs.txt \\
-            --jobs-json ci-jobs.json \\
-            --summary ci-diagnostics.md \\
+          printf '{"jobs":[{"name":"build","conclusion":"%s"}]}\n' "$JOB_STATUS" > ci-jobs.json
+          python3 scripts/ci_diagnostics.py \
+            --logs ci-run-logs.txt \
+            --jobs-json ci-jobs.json \
+            --summary ci-diagnostics.md \
             --json ci-diagnostics.json
           cat ci-diagnostics.md >> "$GITHUB_STEP_SUMMARY"
 

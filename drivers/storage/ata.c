@@ -80,6 +80,14 @@ static int ata_wait_not_busy(const ata_channel_t* channel)
     {
         uint8_t status = inb(channel->base + 7);
 
+        /*
+         * While BSY is set, the other status bits are not meaningful.
+         * In particular, ERR/DF may reflect stale status during command
+         * transitions. Only inspect the error bits after BSY clears.
+         */
+        if (status & ATA_STATUS_BSY)
+            continue;
+
         if (status & (ATA_STATUS_ERR | ATA_STATUS_DF))
         {
             last_status = status;
@@ -87,11 +95,8 @@ static int ata_wait_not_busy(const ata_channel_t* channel)
             return 0;
         }
 
-        if (!(status & ATA_STATUS_BSY))
-        {
-            last_status = status;
-            return 1;
-        }
+        last_status = status;
+        return 1;
     }
 
     last_status = inb(channel->base + 7);
@@ -104,6 +109,10 @@ static int ata_wait_data(const ata_channel_t* channel)
     for (unsigned int i = 0; i < 1000000; i++)
     {
         uint8_t status = inb(channel->base + 7);
+
+        /* Ignore all status bits except BSY until the device is ready. */
+        if (status & ATA_STATUS_BSY)
+            continue;
 
         if (status & (ATA_STATUS_ERR | ATA_STATUS_DF))
         {

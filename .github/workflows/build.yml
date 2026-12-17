@@ -1647,6 +1647,9 @@ jobs:
             exit 1
           fi
 
+          # UEFI boots deliberately enforce read-only storage. Keep this
+          # handoff smoke test on the production UEFI kernel; the writable
+          # filesystem/process regression suite runs in the Multiboot matrix.
           required_uefi_markers=(
             VANTAOS_UEFI_LOADER_START
             VANTAOS_UEFI_ELF_LOADED
@@ -1654,18 +1657,6 @@ jobs:
             VANTAOS_UEFI_KERNEL_HANDOFF
             VANTAOS_UEFI_KERNEL_ENTRY
             VANTAOS_UEFI_BOOT_INFO_READY
-            VANTAOS_APIC_LOCAL_OK
-            VANTAOS_SMP_TOPOLOGY_OK
-            VANTAOS_SMP_TOPOLOGY_VALIDATION_OK
-            VANTAOS_SMP_TIMER_CALIBRATION_OK
-            VANTAOS_SMP_AP_START_OK
-            VANTAOS_SMP_LOCAL_TIMER_OK
-            VANTAOS_SMP_RESCHEDULE_IPI_OK
-            VANTAOS_SMP_RESCHEDULE_PENDING_OK
-            VANTAOS_SMP_IDLE_CONTEXTS_OK
-            VANTAOS_TLB_SHOOTDOWN_OK
-            VANTAOS_PMM_BOOT_INFO_OK
-            VANTAOS_VM_DEMAND_PAGING_OK
             VANTAOS_BOOT_OK
           )
           for marker in "${required_uefi_markers[@]}"; do

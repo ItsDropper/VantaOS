@@ -1188,14 +1188,6 @@ static long confirm_open_with(void)
         return -1;
     }
     long child = launch_notes_for_path(open_with_path);
-    /* A concurrent SMP workload can temporarily exhaust the kernel heap while
-       other short-lived processes are still being retired. Yield and retry
-       only ENOMEM; preserve every permanent exec error for the caller. */
-    for (uint32_t attempt = 0U; child == -12 && attempt < 128U; attempt++)
-    {
-        (void)vanta_yield();
-        child = launch_notes_for_path(open_with_path);
-    }
     open_with_active = 0;
     return child;
 }

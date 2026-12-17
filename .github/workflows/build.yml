@@ -327,6 +327,9 @@ jobs:
             scripts/test_nvme_timeout.c -o /tmp/vantaos-nvme-timeout-test
           /tmp/vantaos-nvme-timeout-test
 
+      - name: Guard NVMe command deadline clock consistency
+        run: python3 scripts/check_nvme_timeout_clock.py
+
       - name: Test kernel mutex API contract
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -Iinclude \

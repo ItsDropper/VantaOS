@@ -253,6 +253,32 @@ int process_wake(uint32_t pid)
 
 
 /*
+ * HLT may return for an unrelated interrupt (keyboard, mouse, or a device
+ * IRQ) without the scheduler having switched away from this task. A blocking
+ * primitive must not return to its caller in that state: doing so leaves the
+ * task marked SLEEPING while it executes, and its next wait registration is
+ * rejected. Stay parked until the scheduler has selected this task again.
+ */
+static void process_block_until_running(uint32_t pid)
+{
+    for (;;)
+    {
+        uint32_t current_pid = process_current_slot();
+        uint32_t cpu_id = process_current_cpu_id();
+        uint64_t flags = process_table_lock_acquire();
+        int running = current_pid == pid && pid < PROCESS_MAX &&
+            process_table_records[pid].state == PROCESS_RUNNING &&
+            process_table_records[pid].owner_cpu == cpu_id;
+        process_table_lock_release(flags);
+        if (running)
+            return;
+
+        scheduler_request_reschedule();
+        __asm__ volatile ("sti; hlt" ::: "memory");
+    }
+}
+
+/*
  * Timed sleep uses the process table as the authoritative wait state. The
  * deadline is published in the same critical section as PROCESS_SLEEPING, so
  * the timer cannot observe a half-registered sleeper.
@@ -278,6 +304,7 @@ int process_sleep_current_until(uint64_t deadline_ticks)
     process->wait_queue = NULL;
     process->state = PROCESS_SLEEPING;
     process_table_lock_release(flags);
+    process_block_until_running(pid);
     return 1;
 }
 
@@ -418,8 +445,7 @@ int process_wait_queue_sleep_locked(process_wait_queue_t* queue,
     process_table_lock_release(process_flags);
     spinlock_unlock_irqrestore(&queue->lock, interrupt_flags);
 
-    scheduler_request_reschedule();
-    __asm__ volatile ("sti; hlt" ::: "memory");
+    process_block_until_running(pid);
     return 1;
 }
 
@@ -492,8 +518,7 @@ int process_wait_queue_sleep_until_locked(process_wait_queue_t* queue,
     process_table_lock_release(process_flags);
     spinlock_unlock_irqrestore(&queue->lock, interrupt_flags);
 
-    scheduler_request_reschedule();
-    __asm__ volatile ("sti; hlt" ::: "memory");
+    process_block_until_running(pid);
     return 1;
 }
 

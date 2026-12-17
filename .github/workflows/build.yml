@@ -1218,7 +1218,7 @@ jobs:
             exit 1
           fi
           sleep 1
-          for marker in VANTAOS_NVME_NAMESPACE_OK VANTAOS_NVME_CONTROLLER_OK VANTAOS_NVME_DIRECT_DMA_OK VANTAOS_NVME_IO_SELFTEST_OK VANTAOS_FAT32_BACKEND_ATA_OK; do
+          for marker in VANTAOS_NVME_NAMESPACE_OK VANTAOS_NVME_CONTROLLER_OK VANTAOS_NVME_DIRECT_DMA_OK VANTAOS_NVME_QUEUE_RECOVERY_SELFTEST_OK VANTAOS_NVME_IO_SELFTEST_OK VANTAOS_FAT32_BACKEND_ATA_OK; do
             if ! grep -q "$marker" "$log"; then
               echo "Missing NVMe end-to-end marker: $marker"
               cat "$log" 2>/dev/null || true
@@ -1262,8 +1262,8 @@ jobs:
               exit 1
             fi
             sleep 1
-            for marker in VANTAOS_NVME_NAMESPACE_OK VANTAOS_NVME_IO_SELFTEST_OK \
-                          VANTAOS_FAT32_BACKEND_NVME_OK VANTAOS_FAT32_BLOCK_DEVICE_MOUNT_OK \
+            for marker in VANTAOS_NVME_NAMESPACE_OK VANTAOS_NVME_QUEUE_RECOVERY_SELFTEST_OK \
+                          VANTAOS_NVME_IO_SELFTEST_OK VANTAOS_FAT32_BACKEND_NVME_OK VANTAOS_FAT32_BLOCK_DEVICE_MOUNT_OK \
                           VANTAOS_FILESYSTEM_NAMESPACE_OK VANTAOS_FAT32_WRITE_READBACK_OK \
                           VANTAOS_FAT32_MULTICLUSTER_IO_OK VANTAOS_FILESYSTEM_MUTATION_OK; do
               if ! grep -q "$marker" "$log"; then

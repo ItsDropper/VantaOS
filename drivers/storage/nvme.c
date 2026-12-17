@@ -121,6 +121,9 @@ typedef struct {
     uint8_t io_phase;
     uint8_t initialized;
     uint8_t failed;
+#ifdef VANTAOS_SELF_TEST
+    uint8_t selftest_force_io_timeout;
+#endif
     spinlock_t io_lock;
 } nvme_controller_t;
 
@@ -589,6 +592,20 @@ static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
     const uint32_t timeout_ms = NVME_COMMAND_TIMEOUT_MS;
     volatile nvme_completion_t* queue =
         (volatile nvme_completion_t*)c->io_completion.virtual_address;
+
+#ifdef VANTAOS_SELF_TEST
+    /*
+     * Exercise the in-flight abort path after the submission doorbell has
+     * been rung. The caller must reset/quiesce the controller before reusing
+     * any queue or PRP memory.
+     */
+    if (c->selftest_force_io_timeout) {
+        c->selftest_force_io_timeout = 0U;
+        c->failed = 1U;
+        serial_write("VANTAOS_NVME_SELFTEST_TIMEOUT_INJECTED\n");
+        return 0;
+    }
+#endif
 
     while (completed < pending) {
         if (nvme_wait_deadline_expired(start_ms, timeout_ms,
@@ -1068,6 +1085,34 @@ static int nvme_run_io_selftest(void)
         test_controller->direct_dma_commands > direct_before;
     if (!direct_dma_used)
         ok = 0;
+
+    /*
+     * Inject a failure after an I/O batch is submitted. The first read must
+     * report an I/O error, while a second read must succeed after the driver
+     * has disabled the controller, waited for RDY=0, and recreated both queues.
+     */
+    int recovery_test_ok = test_controller != 0;
+    if (recovery_test_ok) {
+        test_controller->selftest_force_io_timeout = 1U;
+        block_status_t injected_status =
+            block_device_read(device, test_lba, test_sectors, actual);
+        recovery_test_ok = injected_status == BLOCK_STATUS_IO_ERROR &&
+            test_controller->initialized && !test_controller->failed;
+    }
+    if (recovery_test_ok) {
+        recovery_test_ok =
+            block_device_read(device, test_lba, test_sectors, actual) ==
+            BLOCK_STATUS_OK;
+        for (size_t i = 0U; i < test_bytes; ++i)
+            recovery_test_ok = recovery_test_ok && actual[i] == before[i];
+    }
+    if (recovery_test_ok)
+        serial_write("VANTAOS_NVME_QUEUE_RECOVERY_SELFTEST_OK\n");
+    else {
+        serial_write("VANTAOS_NVME_QUEUE_RECOVERY_SELFTEST_FAIL\n");
+        ok = 0;
+    }
+
     kfree(test_memory);
     if (direct_dma_used)
         serial_write("VANTAOS_NVME_DIRECT_DMA_OK\n");

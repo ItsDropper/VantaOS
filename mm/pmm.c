@@ -479,8 +479,7 @@ int pmm_alloc_contiguous_blocks_constrained(
     *base_address = NULL;
     if (count == 0U || alignment < PAGE_SIZE ||
         (alignment & (PAGE_SIZE - 1U)) != 0U ||
-        (alignment & (alignment - 1U)) != 0U ||
-        (uint64_t)count > UINT64_MAX / PAGE_SIZE)
+        (alignment & (alignment - 1U)) != 0U)
         return 0;
 
     allocation_bytes = (uint64_t)count * PAGE_SIZE;

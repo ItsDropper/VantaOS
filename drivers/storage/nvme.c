@@ -19,6 +19,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 
 #define NVME_CLASS 0x01U
 #define NVME_SUBCLASS 0x08U
@@ -29,7 +30,6 @@
 #define NVME_PAGE_SIZE 4096U
 #define NVME_REGISTERS_SIZE 4096U
 #define NVME_WAIT_LIMIT 10000000U
-#define NVME_DEFAULT_TIMEOUT_MS 5000U
 #define NVME_DEFAULT_TIMEOUT_MS 5000U
 #define NVME_CSTS_RDY 0x01U
 #define NVME_CSTS_CFS 0x02U
@@ -137,13 +137,6 @@ static nvme_namespace_t namespaces[NVME_MAX_NAMESPACES];
 static uint32_t controller_count;
 static uint32_t namespace_count;
 static uint8_t driver_registered;
-
-/* The current DMA backend guarantees identity-mapped addresses below 4 GiB. */
-static const dma_device_t nvme_dma_device = {
-    .dma_mask = 0xFFFFFFFFULL,
-    .alignment = NVME_PAGE_SIZE,
-    .boundary = 0U
-};
 
 /* Current x86 DMA backend is identity-mapped and capped below 4 GiB. */
 static const dma_device_t nvme_dma_device = {

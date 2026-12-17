@@ -678,14 +678,14 @@ static block_status_t namespace_transfer(nvme_namespace_t* ns, uint64_t lba,
 
     /* IRQ-save prevents same-CPU re-entry until this lock is preemption-aware. */
     /*
-     * NVMe completions are polled; no NVMe ISR acquires this lock. Keep
-     * interrupts enabled during controller waits so the system tick remains
-     * live while the queue is serialized.
+     * IRQ-save prevents local preemption/re-entry while queue state is held.
+     * timer_get_monotonic_ms() uses calibrated TSC time with IF clear, so
+     * controller deadlines still advance inside this critical section.
      */
-    spinlock_lock(&c->io_lock);
+    uint64_t flags = spinlock_lock_irqsave(&c->io_lock);
     if (c->failed) {
         (void)nvme_recover_controller(c);
-        spinlock_unlock(&c->io_lock);
+        spinlock_unlock_irqrestore(&c->io_lock, flags);
         return BLOCK_STATUS_IO_ERROR;
     }
     block_status_t status = BLOCK_STATUS_OK;
@@ -694,7 +694,7 @@ static block_status_t namespace_transfer(nvme_namespace_t* ns, uint64_t lba,
     const uint32_t sectors_per_page = NVME_PAGE_SIZE / ns->sector_size;
     uint32_t fallback_sectors_per_command = c->max_transfer_pages * sectors_per_page;
     if (!fallback_sectors_per_command) {
-        spinlock_unlock(&c->io_lock);
+        spinlock_unlock_irqrestore(&c->io_lock, flags);
         return BLOCK_STATUS_IO_ERROR;
     }
 
@@ -749,7 +749,7 @@ static block_status_t namespace_transfer(nvme_namespace_t* ns, uint64_t lba,
         }
         if (status != BLOCK_STATUS_OK) break;
     }
-    spinlock_unlock(&c->io_lock);
+    spinlock_unlock_irqrestore(&c->io_lock, flags);
     return status;
 }
 
@@ -784,18 +784,18 @@ static block_status_t namespace_flush(block_device_t* block)
     nvme_controller_t* c = ns->controller;
     /* IRQ-save prevents same-CPU re-entry until this lock is preemption-aware. */
     /*
-     * NVMe completions are polled; no NVMe ISR acquires this lock. Keep
-     * interrupts enabled during controller waits so the system tick remains
-     * live while the queue is serialized.
+     * IRQ-save prevents local preemption/re-entry while queue state is held.
+     * timer_get_monotonic_ms() uses calibrated TSC time with IF clear, so
+     * controller deadlines still advance inside this critical section.
      */
-    spinlock_lock(&c->io_lock);
+    uint64_t flags = spinlock_lock_irqsave(&c->io_lock);
     nvme_command_t command = {0};
     command.opcode = NVME_IO_FLUSH;
     command.namespace_id = ns->namespace_id;
     int ok = !c->failed && submit_command(c, 0, &command, 0);
     if (!ok && c->failed)
         (void)nvme_recover_controller(c);
-    spinlock_unlock(&c->io_lock);
+    spinlock_unlock_irqrestore(&c->io_lock, flags);
     return ok ? BLOCK_STATUS_OK : BLOCK_STATUS_IO_ERROR;
 }
 

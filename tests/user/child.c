@@ -343,17 +343,38 @@ int main(int argc, char** argv)
     static const char range_success[] = "VANTAOS_USER_FILE_RANGE_IO_OK\n";
     (void)vanta_write(range_success, sizeof(range_success) - 1U);
     const char* settings_args[] = { "/SYSTEM/SETTINGS.ELF", "--self-test" };
-    long settings_pid = vanta_spawn("/SYSTEM/SETTINGS.ELF", settings_args, 2U);
+    long settings_pid = -12;
+    /*
+     * A just-exited process can still be in the scheduler's deferred cleanup
+     * path. Retry only transient image-allocation failures, yielding between
+     * attempts so completed processes can release their address spaces and
+     * retained ELF backing before the Settings persistence probe is skipped.
+     */
+    for (unsigned int attempt = 0U; attempt < 256U; ++attempt)
+    {
+        settings_pid = vanta_spawn(
+            "/SYSTEM/SETTINGS.ELF", settings_args, 2U);
+        if (settings_pid != -12)
+            break;
+        (void)vanta_yield();
+    }
     if (settings_pid == -12)
     {
         /*
          * A bounded low-memory boot may legitimately lack room for another
-         * full ELF image. Treat -ENOMEM as a handled resource limit, not as a
-         * child-process crash; the parent still verifies our exit status.
+         * full ELF image after retries. Treat -ENOMEM as a handled resource
+         * limit, not as a child-process crash; CI requires the full probe at
+         * 512 MiB and accepts this marker only in the 256 MiB configuration.
          */
         static const char spawn_oom_handled[] =
             "VANTAOS_USER_NESTED_SPAWN_OOM_HANDLED\n";
         (void)vanta_write(spawn_oom_handled, sizeof(spawn_oom_handled) - 1U);
+    }
+    else if (settings_pid > 0)
+    {
+        static const char spawn_retry_success[] =
+            "VANTAOS_USER_NESTED_SPAWN_READY\n";
+        (void)vanta_write(spawn_retry_success, sizeof(spawn_retry_success) - 1U);
     }
     else if (settings_pid <= 0)
     {

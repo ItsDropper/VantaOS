@@ -534,6 +534,45 @@ uint32_t device_probe_all(void)
     return bound;
 }
 
+static device_t* device_find_acquire_internal(device_bus_t bus,
+                                                    const char* name,
+                                                    int require_bound)
+{
+    uint64_t flags;
+    device_t* found = NULL;
+
+    if (!valid_name(name))
+        return NULL;
+
+    flags = spinlock_lock_irqsave(&device_lock);
+    for (uint32_t i = 0U; i < devices_used; ++i)
+    {
+        device_t* candidate = devices[i].device;
+        if (candidate->bus != bus || !same_name(candidate->name, name) ||
+            candidate->state == DEVICE_STATE_REMOVING ||
+            candidate->state == DEVICE_STATE_QUARANTINED ||
+            (require_bound && candidate->state != DEVICE_STATE_BOUND) ||
+            devices[i].references == UINT32_MAX)
+            continue;
+
+        ++devices[i].references;
+        found = candidate;
+        break;
+    }
+    spinlock_unlock_irqrestore(&device_lock, flags);
+    return found;
+}
+
+device_t* device_find_acquire(device_bus_t bus, const char* name)
+{
+    return device_find_acquire_internal(bus, name, 0);
+}
+
+device_t* device_find_bound_acquire(device_bus_t bus, const char* name)
+{
+    return device_find_acquire_internal(bus, name, 1);
+}
+
 uint32_t device_count(void)
 {
     uint64_t flags = spinlock_lock_irqsave(&device_lock);

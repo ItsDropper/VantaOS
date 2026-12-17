@@ -150,8 +150,11 @@ int main(void)
 
     assert(!device_unregister(&root)); /* A registered child still exists. */
     assert(!device_driver_unregister(&display_driver));
-    /* Active users pin a bound device against hardware teardown. */
-    assert(device_acquire_bound(&display));
+    assert(device_find_bound_acquire(DEVICE_BUS_PCI,
+                                     "pci0000:01:04.0") == &display);
+    assert(device_find_bound_acquire(DEVICE_BUS_PCI,
+                                     "pci0000:00:01.0") == NULL);
+    /* Lookup and reference acquisition are atomic against unbind. */
     assert(!device_unbind(&display));
     assert(display.state == DEVICE_STATE_REMOVING);
     assert(!device_acquire(&display));

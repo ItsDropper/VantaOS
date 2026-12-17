@@ -101,6 +101,12 @@ int device_unregister_owned(device_t* device, const void* owner);
 int device_acquire(device_t* device);
 /* Acquires only a device that is currently bound to a driver. */
 int device_acquire_bound(device_t* device);
+/*
+ * Lookup-and-pin variants close the race between finding a device and
+ * acquiring its lifetime reference. Every non-NULL result must be released.
+ */
+device_t* device_find_acquire(device_bus_t bus, const char* name);
+device_t* device_find_bound_acquire(device_bus_t bus, const char* name);
 void device_release(device_t* device);
 
 int device_driver_register(const device_driver_t* driver);

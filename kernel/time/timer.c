@@ -139,6 +139,22 @@ uint64_t timer_get_uptime_ms(void) {
                                    timer_get_frequency());
 }
 
+/*
+ * TSC-backed monotonic time for bounded hardware waits that run with IF clear.
+ * The IRQ-driven uptime clock cannot advance while interrupts are masked.
+ * If TSC calibration failed, fall back to the ordinary tick clock and let
+ * callers retain their bounded no-clock fallback.
+ */
+uint64_t timer_get_monotonic_ms(void) {
+    uint64_t per_tick = tsc_per_tick;
+    if (per_tick == 0U)
+        return timer_get_uptime_ms();
+
+    uint64_t elapsed_tsc = read_tsc_counter() - tsc_origin;
+    uint64_t elapsed_ticks = vanta_timer_tsc_to_ticks(elapsed_tsc, per_tick);
+    return vanta_timer_ticks_to_ms(elapsed_ticks, timer_get_frequency());
+}
+
 void sleep_ms(uint32_t ms) {
     uint64_t interrupt_flags;
     __asm__ volatile ("pushfq; popq %0" : "=r"(interrupt_flags));

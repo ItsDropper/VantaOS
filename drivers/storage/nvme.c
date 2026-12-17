@@ -191,7 +191,7 @@ static int nvme_wait_deadline_expired(uint64_t start_ms,
 
 static int wait_ready(nvme_controller_t* c, int ready)
 {
-    const uint64_t start_ms = timer_get_uptime_ms();
+    const uint64_t start_ms = timer_get_monotonic_ms();
     uint64_t last_ms = start_ms;
     uint32_t stalled_spins = 0U;
     const uint32_t timeout_ms = c->timeout_ms ? c->timeout_ms :
@@ -224,7 +224,7 @@ static int nvme_wait_deadline_expired(uint64_t start_ms,
                                         uint64_t* last_ms,
                                         uint32_t* stalled_spins)
 {
-    uint64_t now_ms = timer_get_uptime_ms();
+    uint64_t now_ms = timer_get_monotonic_ms();
     if (nvme_timeout_expired(start_ms, now_ms, timeout_ms))
         return 1;
 

@@ -31,7 +31,6 @@
 #define NVME_PAGE_SIZE 4096U
 #define NVME_REGISTERS_SIZE 4096U
 #define NVME_WAIT_LIMIT 10000000U
-#define NVME_DEFAULT_TIMEOUT_MS 5000U
 #define NVME_CSTS_RDY 0x01U
 #define NVME_CSTS_CFS 0x02U
 #define NVME_CC_EN 0x01U
@@ -184,7 +183,7 @@ static inline void mmio_write64(volatile uint8_t* base, uint32_t offset,
 static int wait_ready(nvme_controller_t* c, int ready)
 {
     const uint64_t start_ms = timer_get_uptime_ms();
-    const int clock_available = timer_get_frequency() != 0U;
+    const int clock_available = (timer_tsc_ticks_per_second() != 0U || timer_irq_ticks() != 0U);
     uint32_t spins = 0U;
 
     for (;;) {
@@ -205,7 +204,7 @@ static int wait_ready(nvme_controller_t* c, int ready)
         if (clock_available) {
             if (nvme_timeout_expired(start_ms, timer_get_uptime_ms(),
                                  c->timeout_ms ? c->timeout_ms :
-                                 NVME_DEFAULT_TIMEOUT_MS))
+                                 NVME_TIMEOUT_DEFAULT_MS))
                 break;
         } else if (++spins >= NVME_WAIT_LIMIT) {
             break;

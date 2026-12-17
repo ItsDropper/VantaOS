@@ -12,15 +12,12 @@
 #include <stddef.h>
 
 /*
- * The current x86 DMA backend is identity-mapped and coherent. Each device
- * declares its address width (or legacy inclusive dma_mask), alignment and
- * optional no-crossing boundary. This interface does not claim IOMMU
- * translation or streaming cache-maintenance support.
- */
-/*
  * DMA constraints describe addresses as observed by the device, not CPU
- * virtual addresses. dma_mask is inclusive. Zero alignment selects PAGE_SIZE;
- * zero boundary means that transfers may cross any boundary.
+ * virtual addresses. The current x86 backend is identity-mapped and coherent;
+ * it does not claim IOMMU translation or streaming cache maintenance.
+ * address_bits (when nonzero) defines the DMA address width; otherwise the
+ * legacy inclusive dma_mask is used. Zero alignment selects PAGE_SIZE and
+ * zero boundary disables the no-crossing constraint.
  */
 typedef struct
 {

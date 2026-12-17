@@ -363,8 +363,7 @@ int main(int argc, char** argv)
         /*
          * A bounded low-memory boot may legitimately lack room for another
          * full ELF image after retries. Treat -ENOMEM as a handled resource
-         * limit, not as a child-process crash; CI requires the full probe at
-         * 512 MiB and accepts this marker only in the 256 MiB configuration.
+         * limit, not as a child-process crash; CI accepts this only at 256 MiB.
          */
         static const char spawn_oom_handled[] =
             "VANTAOS_USER_NESTED_SPAWN_OOM_HANDLED\n";
@@ -372,28 +371,10 @@ int main(int argc, char** argv)
     }
     else if (settings_pid > 0)
     {
-        static const char spawn_retry_success[] =
-            "VANTAOS_USER_NESTED_SPAWN_READY\n";
-        (void)vanta_write(spawn_retry_success, sizeof(spawn_retry_success) - 1U);
-    }
-    else if (settings_pid <= 0)
-    {
-        static const char spawn_not_found[] =
-            "VANTAOS_USER_NESTED_SPAWN_NOT_FOUND\n";
-        static const char spawn_rejected[] =
-            "VANTAOS_USER_NESTED_SPAWN_REJECTED\n";
-        if (settings_pid == -2)
-            (void)vanta_write(spawn_not_found, sizeof(spawn_not_found) - 1U);
-        else
-            (void)vanta_write(spawn_rejected, sizeof(spawn_rejected) - 1U);
-        (void)vanta_write(failure, sizeof(failure) - 1U);
-        return 11;
-    }
-    else
-    {
         static const char nested_spawn_ok[] =
             "VANTAOS_USER_NESTED_SPAWN_OK\n";
         (void)vanta_write(nested_spawn_ok, sizeof(nested_spawn_ok) - 1U);
+
         int32_t settings_status = -1;
         long waited_settings = -VANTA_EAGAIN;
         for (unsigned int retries = 0U;
@@ -411,6 +392,19 @@ int main(int argc, char** argv)
         static const char nested_wait_ok[] =
             "VANTAOS_USER_NESTED_WAIT_OK\n";
         (void)vanta_write(nested_wait_ok, sizeof(nested_wait_ok) - 1U);
+    }
+    else
+    {
+        static const char spawn_not_found[] =
+            "VANTAOS_USER_NESTED_SPAWN_NOT_FOUND\n";
+        static const char spawn_rejected[] =
+            "VANTAOS_USER_NESTED_SPAWN_REJECTED\n";
+        if (settings_pid == -2)
+            (void)vanta_write(spawn_not_found, sizeof(spawn_not_found) - 1U);
+        else
+            (void)vanta_write(spawn_rejected, sizeof(spawn_rejected) - 1U);
+        (void)vanta_write(failure, sizeof(failure) - 1U);
+        return 11;
     }
 
     (void)vanta_write(list_success, sizeof(list_success) - 1U);

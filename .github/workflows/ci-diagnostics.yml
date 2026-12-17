@@ -2,6 +2,20 @@ name: VantaOS CI diagnostics
 
 on:
   workflow_run:
+    workflows:
+      - VantaOS build
+      - CPU feature inventory tests
+      - Documentation
+      - VantaOS safe UEFI hardware test media
+      - VantaOS installer end-to-end
+      - Installer storage safety
+      - IPC host regressions
+      - Kernel trace infrastructure tests
+      - NVX PCI, resource and lifecycle tests
+      - VantaOS panic screen QEMU regression
+      - QEMU monitor screenshot regression
+      - VantaOS storage and memory host regressions
+      - USB Bluetooth descriptor tests
     types: [completed]
 
 permissions:

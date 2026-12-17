@@ -33,6 +33,10 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Test CI diagnostic classifier
+        if: always()
+        run: python3 -m unittest discover -s scripts -p 'test_ci_diagnostics.py'
+
       - name: Detect affected test suites
         id: scope
         shell: bash
@@ -1799,10 +1803,6 @@ jobs:
           path: media/desktop.png
           if-no-files-found: ignore
           retention-days: 14
-
-      - name: Test CI diagnostic classifier
-        if: always()
-        run: python3 -m unittest discover -s scripts -p 'test_ci_diagnostics.py'
 
       - name: Generate failure evidence report
         if: always()

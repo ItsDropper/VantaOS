@@ -286,7 +286,7 @@ static int wait_completion(nvme_controller_t* c, int admin,
     volatile uint32_t* doorbell = admin ? c->admin_completion_doorbell :
                                           c->io_completion_doorbell;
 
-    const uint64_t start_ms = timer_get_uptime_ms();
+    const uint64_t start_ms = timer_get_monotonic_ms();
     uint64_t last_ms = start_ms;
     uint32_t stalled_spins = 0U;
     const uint32_t timeout_ms = NVME_COMMAND_TIMEOUT_MS;
@@ -586,7 +586,7 @@ static void prepare_io_command(nvme_controller_t* c, nvme_namespace_t* ns,
 static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
 {
     uint32_t completed = 0U;
-    const uint64_t start_ms = timer_get_uptime_ms();
+    const uint64_t start_ms = timer_get_monotonic_ms();
     uint64_t last_ms = start_ms;
     uint32_t stalled_spins = 0U;
     const uint32_t timeout_ms = NVME_COMMAND_TIMEOUT_MS;

@@ -1612,8 +1612,11 @@ jobs:
             -m 512M \
             -drive if=pflash,format=raw,readonly=on,file="$code_firmware" \
             -drive if=pflash,format=raw,file=OVMF_VARS.fd \
-            -drive file=VantaOS-UEFI.img,format=raw,if=ide,index=0 \
-            -drive file=vantaos.img,format=raw,if=ide,index=1 \
+            # ATA currently registers the first identified disk only. Keep the
+            # writable data volume on primary master; OVMF can discover the
+            # EFI system partition on the secondary IDE device.
+            -drive file=vantaos.img,format=raw,if=ide,index=0 \
+            -drive file=VantaOS-UEFI.img,format=raw,if=ide,index=1 \
             -display none \
             -serial "file:$log" \
             -monitor none \

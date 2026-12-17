@@ -137,6 +137,9 @@ int process_install_user_image(const char* name, uint32_t parent_pid,
     }
 
     process_table_lock_release(flags);
+#ifdef VANTAOS_SELF_TEST
+    serial_write("VANTAOS_ELF_INSTALL_FAIL_NO_PROCESS_SLOT\n");
+#endif
     return -1;
 }
 

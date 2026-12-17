@@ -6,6 +6,8 @@
  */
 
 #include "apic.h"
+#include "apic_irq_flags.h"
+#include "apic_ioapic.h"
 #include "apic_x2apic.h"
 
 #include "paging.h"
@@ -42,8 +44,6 @@
 #define LAPIC_SPURIOUS_VECTOR 0xFFU
 #define IOAPIC_REG_ID 0x00U
 #define IOAPIC_REG_VERSION 0x01U
-#define IOAPIC_REG_REDIR 0x10U
-#define IOAPIC_REDIR_MASK (1U << 16)
 #define IOAPIC_REDIR_ACTIVE_LOW (1U << 13)
 #define IOAPIC_REDIR_LEVEL (1U << 15)
 
@@ -53,6 +53,7 @@ static volatile uint32_t* ioapic;
 static int enabled;
 static int x2apic_mode;
 static int legacy_pic_routing;
+static int ioapic_state_unsafe;
 
 static uint64_t read_msr(uint32_t msr)
 {
@@ -153,6 +154,28 @@ static void ioapic_write(uint8_t reg, uint32_t value)
     ioapic[4] = value;
 }
 
+static uint32_t ioapic_register_read(void* context, uint8_t reg)
+{
+    (void)context;
+    return ioapic_read(reg);
+}
+
+static void ioapic_register_write(void* context, uint8_t reg, uint32_t value)
+{
+    (void)context;
+    ioapic_write(reg, value);
+}
+
+static int ioapic_mask_all(uint32_t maximum_redirection)
+{
+    const apic_ioapic_register_io_t io = {
+        .context = NULL,
+        .read = ioapic_register_read,
+        .write = ioapic_register_write
+    };
+    return apic_ioapic_mask_all(&io, maximum_redirection);
+}
+
 static int route_isa_irq(uint8_t irq, uint8_t vector, uint8_t destination,
                          uint32_t maximum_redirection)
 {
@@ -172,28 +195,24 @@ static int route_isa_irq(uint8_t irq, uint8_t vector, uint8_t destination,
     if (gsi < platform_info.io_apic_gsi_base)
         return 0;
     uint32_t index = gsi - platform_info.io_apic_gsi_base;
-    if (index > maximum_redirection || index > 119U)
+    if (index > maximum_redirection || index > APIC_IOAPIC_MAX_REDIRECTION_INDEX)
         return 0;
 
-    uint32_t low = vector | IOAPIC_REDIR_MASK;
-    uint16_t polarity = flags & 3U;
-    uint16_t trigger = (flags >> 2) & 3U;
+    apic_irq_flags_t decoded_flags;
+    if (!apic_irq_flags_decode(flags, &decoded_flags))
+        return 0;
 
-    /* ACPI conforming ISA defaults are active-high, edge-triggered. */
-    if (polarity == 3U)
+    uint32_t low = vector | APIC_IOAPIC_REDIR_MASK;
+    if (decoded_flags.active_low)
         low |= IOAPIC_REDIR_ACTIVE_LOW;
-    else if (polarity == 2U)
-        return 0;
-    if (trigger == 3U)
+    if (decoded_flags.level_triggered)
         low |= IOAPIC_REDIR_LEVEL;
-    else if (trigger == 2U)
-        return 0;
 
-    uint8_t low_register = (uint8_t)(IOAPIC_REG_REDIR + index * 2U);
+    uint8_t low_register = (uint8_t)(APIC_IOAPIC_REG_REDIR + index * 2U);
     ioapic_write(low_register, low);
     ioapic_write((uint8_t)(low_register + 1U),
                  (uint32_t)destination << 24);
-    ioapic_write(low_register, low & ~IOAPIC_REDIR_MASK);
+    ioapic_write(low_register, low & ~APIC_IOAPIC_REDIR_MASK);
     return 1;
 }
 
@@ -202,6 +221,7 @@ static int apic_initialize_ioapic_mode(void)
     enabled = 0;
     x2apic_mode = 0;
     legacy_pic_routing = 0;
+    ioapic_state_unsafe = 0;
     lapic = NULL;
     ioapic = NULL;
 
@@ -337,6 +357,26 @@ static int apic_initialize_ioapic_mode(void)
         return 0;
     }
     ioapic = (volatile uint32_t*)(uintptr_t)IOAPIC_MMIO_VIRTUAL;
+    /*
+     * Until every firmware redirection entry is known to be masked, do not
+     * enable the legacy PIC fallback: it could duplicate an unknown live
+     * IOAPIC route.
+     */
+    ioapic_state_unsafe = 1;
+
+    uint32_t version = ioapic_read(IOAPIC_REG_VERSION);
+    uint32_t maximum_redirection = 0U;
+    if (!apic_ioapic_decode_max_redirection(version, &maximum_redirection))
+    {
+        serial_write("VANTAOS_APIC_IOAPIC_VERSION_INVALID\n");
+        return 0;
+    }
+    if (!ioapic_mask_all(maximum_redirection))
+    {
+        serial_write("VANTAOS_APIC_IOAPIC_MASK_FAIL\n");
+        return 0;
+    }
+    ioapic_state_unsafe = 0;
 
     base = read_msr(IA32_APIC_BASE_MSR);
     if ((base & APIC_BASE_ENABLE) == 0U ||
@@ -364,41 +404,33 @@ static int apic_initialize_ioapic_mode(void)
             serial_write("VANTAOS_APIC_DESTINATION_UNSUPPORTED\n");
             return 0;
         }
-        uint32_t ioapic_version = ioapic_read(IOAPIC_REG_VERSION);
-        uint32_t maximum_redirection = (ioapic_version >> 16U) & 0xFFU;
-        for (uint32_t i = 0; i <= maximum_redirection && i <= 119U; ++i)
-        {
-            uint8_t reg = (uint8_t)(IOAPIC_REG_REDIR + i * 2U);
-            ioapic_write(reg, ioapic_read(reg) | IOAPIC_REDIR_MASK);
-        }
+        /* Keep the 8259 quiesced until ExtINT and EOI ownership are ready. */
+        pic_mask_all();
         lapic_write(LAPIC_LVT_LINT0, 7U << 8U);
         lapic_write(LAPIC_LVT_LINT1, 1U << 16);
         legacy_pic_routing = 1;
         enabled = 1;
+        pic_restore_default_masks();
         serial_write("VANTAOS_APIC_X2APIC_PIC_FALLBACK_OK\n");
         return 1;
     }
 
-    uint32_t version = ioapic_read(IOAPIC_REG_VERSION);
-    uint32_t maximum_redirection = (version >> 16) & 0xFFU;
+    /* Quiesce legacy PIC delivery before enabling the owned IOAPIC routes. */
+    pic_mask_all();
     uint8_t destination = (uint8_t)bsp_id;
     if (!route_isa_irq(0, 32, destination, maximum_redirection) ||
         !route_isa_irq(1, 33, destination, maximum_redirection) ||
         !route_isa_irq(12, 44, destination, maximum_redirection))
     {
-        for (uint32_t i = 0; i <= maximum_redirection && i <= 119U; i++)
-        {
-            uint8_t reg = (uint8_t)(IOAPIC_REG_REDIR + i * 2U);
-            ioapic_write(reg, IOAPIC_REDIR_MASK);
-            ioapic_write((uint8_t)(reg + 1U), 0);
-        }
+        if (!ioapic_mask_all(maximum_redirection))
+            ioapic_state_unsafe = 1;
+        /* apic_initialize() restores PIC delivery only after safe masking. */
         serial_write("VANTAOS_APIC_IOAPIC_ROUTE_FAIL\n");
         return 0;
     }
 
     lapic_write(LAPIC_LVT_LINT0, 1U << 16);
     lapic_write(LAPIC_LVT_LINT1, 1U << 16);
-    pic_mask_all();
     enabled = 1;
     serial_write(x2apic_mode ? "VANTAOS_APIC_X2APIC_LOCAL_OK\n" :
                                "VANTAOS_APIC_LOCAL_OK\n");
@@ -465,21 +497,33 @@ int apic_fall_back_to_virtual_wire(void)
         return virtual_wire_active;
     uint64_t flags;
     __asm__ volatile ("pushfq; pop %0; cli" : "=r"(flags) : : "memory");
-    if (ioapic)
+    /*
+     * Do not enable PIC ExtINT while any IOAPIC route may remain live. A
+     * malformed version register outside the selector range cannot be
+     * masked safely, so leave the existing routing state untouched.
+     */
+    if (!ioapic)
     {
-        uint32_t version = ioapic_read(IOAPIC_REG_VERSION);
-        uint32_t maximum = (version >> 16U) & 0xFFU;
-        for (uint32_t i = 0U; i <= maximum && i <= 119U; ++i)
-        {
-            uint8_t reg = (uint8_t)(IOAPIC_REG_REDIR + i * 2U);
-            ioapic_write(reg, ioapic_read(reg) | IOAPIC_REDIR_MASK);
-        }
+        if ((flags & (1ULL << 9)) != 0U)
+            __asm__ volatile ("sti" ::: "memory");
+        return 0;
+    }
+    uint32_t version = ioapic_read(IOAPIC_REG_VERSION);
+    uint32_t maximum = 0U;
+    if (!apic_ioapic_decode_max_redirection(version, &maximum) ||
+        !ioapic_mask_all(maximum))
+    {
+        ioapic_state_unsafe = 1;
+        if ((flags & (1ULL << 9)) != 0U)
+            __asm__ volatile ("sti" ::: "memory");
+        return 0;
     }
     int ok = apic_program_virtual_wire();
     if (ok)
     {
         legacy_pic_routing = 1;
         virtual_wire_active = 1;
+        /* Restore PIC delivery only after the ExtINT route is programmed. */
         pic_restore_default_masks();
     }
     if ((flags & (1ULL << 9)) != 0U)
@@ -753,7 +797,27 @@ int apic_initialize(void)
      * topology, ...). Do not leave the BSP with a masked LINT0: that silences
      * the PIT and PS/2 keyboard completely.
      */
-    if (apic_virtual_wire_enable())
+    if (ioapic_state_unsafe)
+    {
+        /* Unknown firmware routes may still be active; fail closed. */
+        pic_mask_all();
+        serial_write("VANTAOS_APIC_IOAPIC_UNSAFE_NO_FALLBACK\n");
+        return 0;
+    }
+    int virtual_wire_enabled = apic_virtual_wire_enable();
+    if (virtual_wire_enabled ||
+        !cpu_has_apic() ||
+        (read_msr(IA32_APIC_BASE_MSR) & APIC_BASE_ENABLE) == 0U)
+    {
+        /* No active local APIC means the 8259 drives INTR directly. */
+        pic_restore_default_masks();
+    }
+    else
+    {
+        /* An enabled APIC with no confirmed ExtINT route must stay quiesced. */
+        pic_mask_all();
+    }
+    if (virtual_wire_enabled)
         serial_write("VANTAOS_APIC_VIRTUAL_WIRE_OK\n");
     else
         serial_write("VANTAOS_APIC_VIRTUAL_WIRE_UNAVAILABLE\n");

@@ -14,6 +14,21 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef VANTAOS_SELF_TEST
+static void serial_write_hex64(uint64_t value)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    char buffer[16];
+    for (uint32_t i = 0U; i < 16U; i++)
+    {
+        buffer[15U - i] = digits[value & 0xFU];
+        value >>= 4U;
+    }
+    serial_write_bytes(buffer, sizeof(buffer));
+}
+
+#endif
+
 void process_reparent_children_locked(uint32_t parent_pid)
 {
     if (parent_pid == 0U || parent_pid >= PROCESS_MAX)
@@ -238,6 +253,32 @@ int process_wake(uint32_t pid)
 
 
 /*
+ * HLT may return for an unrelated interrupt (keyboard, mouse, or a device
+ * IRQ) without the scheduler having switched away from this task. A blocking
+ * primitive must not return to its caller in that state: doing so leaves the
+ * task marked SLEEPING while it executes, and its next wait registration is
+ * rejected. Stay parked until the scheduler has selected this task again.
+ */
+static void process_block_until_running(uint32_t pid)
+{
+    for (;;)
+    {
+        uint32_t current_pid = process_current_slot();
+        uint32_t cpu_id = process_current_cpu_id();
+        uint64_t flags = process_table_lock_acquire();
+        int running = current_pid == pid && pid < PROCESS_MAX &&
+            process_table_records[pid].state == PROCESS_RUNNING &&
+            process_table_records[pid].owner_cpu == cpu_id;
+        process_table_lock_release(flags);
+        if (running)
+            return;
+
+        scheduler_request_reschedule();
+        __asm__ volatile ("sti; hlt" ::: "memory");
+    }
+}
+
+/*
  * Timed sleep uses the process table as the authoritative wait state. The
  * deadline is published in the same critical section as PROCESS_SLEEPING, so
  * the timer cannot observe a half-registered sleeper.
@@ -263,6 +304,7 @@ int process_sleep_current_until(uint64_t deadline_ticks)
     process->wait_queue = NULL;
     process->state = PROCESS_SLEEPING;
     process_table_lock_release(flags);
+    process_block_until_running(pid);
     return 1;
 }
 
@@ -384,7 +426,9 @@ int process_wait_queue_sleep_locked(process_wait_queue_t* queue,
     uint32_t pid = process_current_slot();
     if (pid == 0U || pid >= PROCESS_MAX ||
         process_is_idle_locked(pid) ||
-        process_table_records[pid].state != PROCESS_RUNNING ||
+        process_table_records[pid].owner_cpu != process_current_cpu_id() ||
+        (process_table_records[pid].state != PROCESS_RUNNING &&
+         process_table_records[pid].state != PROCESS_READY) ||
         process_table_records[pid].wait_queue != NULL)
     {
         process_table_lock_release(process_flags);
@@ -401,8 +445,7 @@ int process_wait_queue_sleep_locked(process_wait_queue_t* queue,
     process_table_lock_release(process_flags);
     spinlock_unlock_irqrestore(&queue->lock, interrupt_flags);
 
-    scheduler_request_reschedule();
-    __asm__ volatile ("sti; hlt" ::: "memory");
+    process_block_until_running(pid);
     return 1;
 }
 
@@ -418,6 +461,10 @@ int process_wait_queue_sleep_until_locked(process_wait_queue_t* queue,
     if (!queue || deadline_ticks == 0U ||
         (interrupt_flags & (1ULL << 9)) == 0U)
     {
+#ifdef VANTAOS_SELF_TEST
+        if (queue && deadline_ticks != 0U)
+            serial_write("VANTAOS_WAIT_REJECT_INTERRUPTS_DISABLED\n");
+#endif
         if (queue)
             spinlock_unlock_irqrestore(&queue->lock, interrupt_flags);
         return 0;
@@ -425,11 +472,37 @@ int process_wait_queue_sleep_until_locked(process_wait_queue_t* queue,
 
     uint64_t process_flags = process_table_lock_acquire();
     uint32_t pid = process_current_slot();
-    if (pid == 0U || pid >= PROCESS_MAX ||
-        process_is_idle_locked(pid) ||
-        process_table_records[pid].state != PROCESS_RUNNING ||
-        process_table_records[pid].wait_queue != NULL)
+    const char* rejection = NULL;
+    if (pid == 0U || pid >= PROCESS_MAX)
+        rejection = "VANTAOS_WAIT_REJECT_PID\n";
+    else if (process_is_idle_locked(pid))
+        rejection = "VANTAOS_WAIT_REJECT_IDLE\n";
+    else if (process_table_records[pid].owner_cpu !=
+             process_current_cpu_id())
+        rejection = "VANTAOS_WAIT_REJECT_OWNER\n";
+    else if (process_table_records[pid].state != PROCESS_RUNNING &&
+             process_table_records[pid].state != PROCESS_READY)
     {
+#ifdef VANTAOS_SELF_TEST
+        serial_write("VANTAOS_WAIT_REJECT_STATE_PID=0x");
+        serial_write_hex64((uint64_t)pid);
+        serial_write(" STATE=0x");
+        serial_write_hex64((uint64_t)process_table_records[pid].state);
+        serial_write(" OWNER=0x");
+        serial_write_hex64((uint64_t)process_table_records[pid].owner_cpu);
+        serial_write(" CPU=0x");
+        serial_write_hex64((uint64_t)process_current_cpu_id());
+        serial_write("\n");
+#endif
+        rejection = "VANTAOS_WAIT_REJECT_STATE\n";
+    }
+    else if (process_table_records[pid].wait_queue != NULL)
+        rejection = "VANTAOS_WAIT_REJECT_QUEUED\n";
+    if (rejection)
+    {
+#ifdef VANTAOS_SELF_TEST
+        serial_write(rejection);
+#endif
         process_table_lock_release(process_flags);
         spinlock_unlock_irqrestore(&queue->lock, interrupt_flags);
         return 0;
@@ -445,8 +518,7 @@ int process_wait_queue_sleep_until_locked(process_wait_queue_t* queue,
     process_table_lock_release(process_flags);
     spinlock_unlock_irqrestore(&queue->lock, interrupt_flags);
 
-    scheduler_request_reschedule();
-    __asm__ volatile ("sti; hlt" ::: "memory");
+    process_block_until_running(pid);
     return 1;
 }
 

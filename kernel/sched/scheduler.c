@@ -123,6 +123,18 @@ static uint64_t scheduler_switch_from_stack(uint64_t current_stack,
             }
     }
 
+    /*
+     * Idle tasks are deliberately excluded from the ordinary ready scan.
+     * They are the mandatory fallback when the current task blocks and no
+     * application task is runnable. Without this handoff, a SLEEPING task
+     * remains on-CPU and continues executing until some unrelated wakeup.
+     */
+    if (!prepared && idle_pid != 0U && idle_pid != current_pid)
+    {
+        prepared = process_prepare_context_switch(
+            idle_pid, current_pid, cpu_id, &next_stack, &next_address_space);
+    }
+
     if (!prepared)
     {
         process_t current;

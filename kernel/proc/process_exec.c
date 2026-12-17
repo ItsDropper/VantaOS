@@ -9,6 +9,7 @@
 
 #include "heap.h"
 #include "vfs.h"
+#include "serial.h"
 
 #define PROCESS_EXEC_MAX_IMAGE_SIZE (1024U * 1024U)
 
@@ -57,6 +58,16 @@ int process_spawn_user_elf_file(const char* path, uint32_t parent_pid,
 
     int pid = process_create_user_elf_args(
         path, parent_pid, image, image_size, argc, argv);
+#ifdef VANTAOS_SELF_TEST
+    if (pid <= 0)
+    {
+        serial_write("VANTAOS_EXEC_ELF_CREATE_RESULT=");
+        if (pid == -12)
+            serial_write("-12\n");
+        else
+            serial_write(pid == 0 ? "0\n" : "-1\n");
+    }
+#endif
     kfree(image);
-    return pid > 0 ? pid : -8;
+    return pid > 0 ? pid : (pid == -12 ? -12 : -8);
 }

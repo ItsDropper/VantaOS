@@ -9,6 +9,7 @@
 #include "pmm.h"
 #include "vm_region.h"
 #include "heap.h"
+#include "serial.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -30,6 +31,26 @@
 #define USER_STACK_SIZE (USER_STACK_PAGES * PAGE_SIZE)
 #define USER_STACK_RESERVE_SIZE ((uintptr_t)USER_STACK_RESERVE_PAGES * PAGE_SIZE)
 #define IDENTITY_MAP_LIMIT 0x40000000ULL
+
+#ifdef VANTAOS_SELF_TEST
+static void serial_write_size(const char* label, size_t value)
+{
+    char digits[24];
+    size_t count = 0U;
+    do
+    {
+        digits[count++] = (char)('0' + value % 10U);
+        value /= 10U;
+    } while (value != 0U && count < sizeof(digits));
+    serial_write(label);
+    while (count != 0U)
+    {
+        char digit = digits[--count];
+        serial_write_bytes(&digit, 1U);
+    }
+    serial_write("\n");
+}
+#endif
 
 typedef struct __attribute__((packed)) elf64_header
 {
@@ -170,20 +191,29 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
         image_size < sizeof(elf64_header_t) ||
         argc > PROCESS_USER_MAX_ARGS || (argc != 0U && !argv) ||
         !paging_nx_available())
+    {
+        serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_01\n");
         return -1;
+    }
 
     size_t argument_lengths[PROCESS_USER_MAX_ARGS] = {0};
     size_t total_argument_bytes = 0U;
     for (uint32_t i = 0; i < argc; i++)
     {
         if (!argv[i] || (i == 0U && argv[i][0] == '\0'))
+        {
+            serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_02\n");
             return -1;
+        }
         size_t length = 0U;
         while (length <= PROCESS_USER_ARG_BYTES_MAX && argv[i][length])
             length++;
         if (length >= PROCESS_USER_ARG_BYTES_MAX ||
             total_argument_bytes > PROCESS_USER_ARG_BYTES_MAX - (length + 1U))
+        {
+            serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_03\n");
             return -1;
+        }
         argument_lengths[i] = length;
         total_argument_bytes += length + 1U;
     }
@@ -206,13 +236,29 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
         !range_in_image(header->program_header_offset,
             (uint64_t)header->program_header_count *
                 sizeof(elf64_program_header_t), image_size))
+    {
+        serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_04\n");
         return -1;
+    }
 
     /* The caller may release its input as soon as this function returns.
        Keep an immutable kernel-owned copy until the address space is retired. */
     uint8_t* retained_image = (uint8_t*)kmalloc(image_size);
     if (!retained_image)
-        return -1;
+    {
+#ifdef VANTAOS_SELF_TEST
+        serial_write_size("VANTAOS_ELF_ALLOC_DIAG image_bytes=", image_size);
+        serial_write_size("VANTAOS_ELF_ALLOC_DIAG heap_total=", heap_get_total_size());
+        serial_write_size("VANTAOS_ELF_ALLOC_DIAG heap_used=", heap_get_used_size());
+        serial_write_size("VANTAOS_ELF_ALLOC_DIAG heap_free=", heap_get_free_size());
+        serial_write_size("VANTAOS_ELF_ALLOC_DIAG heap_largest_free=",
+                          heap_get_largest_free_block());
+        serial_write_size("VANTAOS_ELF_ALLOC_DIAG pmm_free_blocks=",
+                          pmm_get_free_blocks());
+#endif
+        serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_05\n");
+        return -12;
+    }
     for (size_t i = 0U; i < image_size; i++)
         retained_image[i] = bytes[i];
     bytes = retained_image;
@@ -228,12 +274,14 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
     if (!space)
     {
         kfree(retained_image);
+        serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_06\n");
         return -1;
     }
     if (!vm_space_set_image_backing(&space->vm, retained_image, image_size))
     {
         (void)paging_destroy_address_space(space);
         kfree(retained_image);
+        serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_07\n");
         return -1;
     }
 
@@ -266,7 +314,8 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
                (ph->alignment - 1U)) != 0U)))
         {
             release_unpublished_image(space, pages, page_count);
-            return -1;
+            serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_08\n");
+        return -1;
         }
 
         uintptr_t segment_start = (uintptr_t)ph->virtual_address;
@@ -280,7 +329,8 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
             page_start < PAGING_USER_BASE || page_end > guard_base)
         {
             release_unpublished_image(space, pages, page_count);
-            return -1;
+            serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_09\n");
+        return -1;
         }
 
         const int writable = (ph->flags & PF_W) != 0U;
@@ -311,7 +361,8 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
                                            writable, executable))
                 {
                     release_unpublished_image(space, pages, page_count);
-                    return -1;
+                    serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_10\n");
+        return -1;
                 }
             }
             if (!vm_space_add_region(&space->vm, page_start,
@@ -319,7 +370,8 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
                                      VM_REGION_ELF, VM_BACKING_POPULATED))
             {
                 release_unpublished_image(space, pages, page_count);
-                return -1;
+                serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_11\n");
+        return -1;
             }
         }
         else if (populated_end > page_start)
@@ -330,7 +382,8 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
                                           ph->offset, prefix, ph->file_size))
             {
                 release_unpublished_image(space, pages, page_count);
-                return -1;
+                serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_12\n");
+        return -1;
             }
         }
         if (populated_end < page_end &&
@@ -339,7 +392,8 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
                                  VM_REGION_ELF, VM_BACKING_ZERO))
         {
             release_unpublished_image(space, pages, page_count);
-            return -1;
+            serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_13\n");
+        return -1;
         }
 
         if (executable)
@@ -352,7 +406,8 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
                 if (!page)
                 {
                     release_unpublished_image(space, pages, page_count);
-                    return -1;
+                    serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_14\n");
+        return -1;
                 }
                 ((uint8_t*)page->physical_frame)
                     [target & (PAGE_SIZE - 1U)] = bytes[ph->offset + offset];
@@ -371,6 +426,7 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
         page_count + USER_STACK_PAGES > PROCESS_USER_MAX_PAGES)
     {
         release_unpublished_image(space, pages, page_count);
+        serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_15\n");
         return -1;
     }
 
@@ -380,7 +436,8 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
         if (!allocate_and_map_page(space, pages, &page_count, va, 1, 0))
         {
             release_unpublished_image(space, pages, page_count);
-            return -1;
+            serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_16\n");
+        return -1;
         }
     }
 
@@ -391,6 +448,7 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
                              VM_REGION_GUARD, VM_BACKING_NONE))
     {
         release_unpublished_image(space, pages, page_count);
+        serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_17\n");
         return -1;
     }
 
@@ -403,14 +461,16 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
         if (length > stack_pointer - eager_stack_base)
         {
             release_unpublished_image(space, pages, page_count);
-            return -1;
+            serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_18\n");
+        return -1;
         }
         stack_pointer -= length;
         if (!write_user_stack(pages, page_count, stack_pointer,
                               argv[index], length))
         {
             release_unpublished_image(space, pages, page_count);
-            return -1;
+            serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_19\n");
+        return -1;
         }
         argument_addresses[index] = stack_pointer;
     }
@@ -420,6 +480,7 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
     if (table_bytes > stack_pointer - eager_stack_base)
     {
         release_unpublished_image(space, pages, page_count);
+        serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_20\n");
         return -1;
     }
     stack_pointer = (stack_pointer - table_bytes) & ~(uintptr_t)0xFU;
@@ -427,6 +488,7 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
         table_bytes > stack_top - stack_pointer)
     {
         release_unpublished_image(space, pages, page_count);
+        serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_21\n");
         return -1;
     }
 
@@ -444,6 +506,7 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
                           initial_words, table_bytes))
     {
         release_unpublished_image(space, pages, page_count);
+        serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_22\n");
         return -1;
     }
 
@@ -454,6 +517,7 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
     if (pid <= 0)
     {
         release_unpublished_image(space, pages, page_count);
+        serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_23\n");
         return -1;
     }
     return pid;

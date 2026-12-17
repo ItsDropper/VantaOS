@@ -230,51 +230,77 @@ static int parse_madt(const acpi_sdt_header_t* table,
     info->local_apic_address = *(const uint32_t*)(bytes + 36);
     uint32_t cursor = 44U;
 
-    while (cursor + 2U <= table->length)
+    /*
+     * MADT entries are a packed byte stream supplied by firmware. Require
+     * every header and every known fixed-size record to be complete. In
+     * particular, do not accept a valid prefix followed by an orphan byte:
+     * that can hide a truncated final routing/topology record.
+     */
+    while (cursor < table->length)
     {
+        if (table->length - cursor < 2U)
+            return 0;
+
         const uint8_t* entry = bytes + cursor;
         uint8_t type = entry[0];
         uint8_t length = entry[1];
         if (length < 2U || length > table->length - cursor)
             return 0;
 
-        if (type == 0 && length >= 8U)
+        if (type == 0U)
         {
-            uint32_t flags = *(const uint32_t*)(entry + 4);
+            if (length < 8U)
+                return 0;
+            uint32_t flags = *(const uint32_t*)(entry + 4U);
             add_cpu(info, entry[3], flags);
         }
-        else if (type == 1 && length >= 12U && info->io_apic_address == 0)
+        else if (type == 1U)
         {
-            info->io_apic_id = entry[2];
-            info->io_apic_address = *(const uint32_t*)(entry + 4);
-            info->io_apic_gsi_base = *(const uint32_t*)(entry + 8);
+            if (length < 12U)
+                return 0;
+            if (info->io_apic_address == 0U)
+            {
+                info->io_apic_id = entry[2];
+                info->io_apic_address = *(const uint32_t*)(entry + 4U);
+                info->io_apic_gsi_base = *(const uint32_t*)(entry + 8U);
+            }
         }
-        else if (type == 2 && length >= 10U &&
-                 info->override_count < ACPI_MAX_ISO)
+        else if (type == 2U)
         {
-            acpi_irq_override_t* override =
-                &info->overrides[info->override_count++];
-            override->source_irq = entry[3];
-            override->gsi = *(const uint32_t*)(entry + 4);
-            override->flags = *(const uint16_t*)(entry + 8);
+            if (length < 10U)
+                return 0;
+            if (info->override_count < ACPI_MAX_ISO)
+            {
+                acpi_irq_override_t* override =
+                    &info->overrides[info->override_count++];
+                override->source_irq = entry[3];
+                override->gsi = *(const uint32_t*)(entry + 4U);
+                override->flags = *(const uint16_t*)(entry + 8U);
+            }
         }
-        else if (type == 5 && length >= 12U)
+        else if (type == 5U)
         {
-            info->local_apic_address = *(const uint64_t*)(entry + 4);
+            if (length < 12U)
+                return 0;
+            info->local_apic_address = *(const uint64_t*)(entry + 4U);
         }
-        else if (type == 9 && length >= 16U)
+        else if (type == 9U)
         {
-            uint32_t apic_id = *(const uint32_t*)(entry + 8);
-            uint32_t flags = *(const uint32_t*)(entry + 12);
+            if (length < 16U)
+                return 0;
+            /* MADT type 9: reserved[2], x2APIC ID, flags, ACPI UID. */
+            uint32_t apic_id = *(const uint32_t*)(entry + 4U);
+            uint32_t flags = *(const uint32_t*)(entry + 8U);
             add_cpu(info, apic_id, flags);
         }
 
         cursor += length;
     }
 
-    return info->local_apic_address != 0 &&
-           info->io_apic_address != 0 &&
-           info->cpu_count != 0;
+    return cursor == table->length &&
+           info->local_apic_address != 0U &&
+           info->io_apic_address != 0U &&
+           info->cpu_count != 0U;
 }
 
 int acpi_discover_platform(acpi_platform_info_t* info)

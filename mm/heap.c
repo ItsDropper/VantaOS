@@ -354,6 +354,23 @@ size_t heap_get_free_size(void)
     return free_size;
 }
 
+size_t heap_get_largest_free_block(void)
+{
+    uint64_t flags = spinlock_lock_irqsave(&heap_lock);
+    size_t largest = 0U;
+    heap_block_t* block = first_block;
+    while (block)
+    {
+        if (!block_is_valid(block))
+            break;
+        if (block->status == BLOCK_FREE && block->size > largest)
+            largest = block->size;
+        block = block->next;
+    }
+    spinlock_unlock_irqrestore(&heap_lock, flags);
+    return largest;
+}
+
 int heap_is_initialized(void)
 {
     return __atomic_load_n(&heap_initialized, __ATOMIC_ACQUIRE);

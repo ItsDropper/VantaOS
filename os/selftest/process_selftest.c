@@ -559,6 +559,11 @@ static void gui_wait_probe_coordinator_entry(void)
             .width = 240U, .height = 160U, .title = "GUI Wait Probe"
         };
         int created = gui_server_create_window(pid, &request);
+        if (created <= 0)
+        {
+            serial_write("VANTAOS_GUI_WAIT_PROBE_WINDOW_CREATE=");
+            serial_write(created == 0 ? "0\n" : "-ERR\n");
+        }
         if (created > 0)
         {
             window = (uint32_t)created;
@@ -579,6 +584,14 @@ static void gui_wait_probe_coordinator_entry(void)
             __atomic_store_n(&gui_wait_probe_phase, 1U, __ATOMIC_RELEASE);
             long event_result =
                 gui_server_wait_event(pid, window, &event, 2000U);
+            if (event_result != 1L)
+            {
+                serial_write("VANTAOS_GUI_WAIT_PROBE_EVENT_RESULT=");
+                serial_write(event_result == 0L ? "TIMEOUT\n" :
+                             (event_result == -11L ? "SLEEP_REJECTED\n" :
+                              (event_result == -9L ? "WINDOW_GONE\n" :
+                               "OTHER_ERROR\n")));
+            }
             event_ok = event_result == 1L &&
                        event.type == VANTA_GUI_EVENT_POINTER_DOWN &&
                        event.value == 1U &&
@@ -588,6 +601,13 @@ static void gui_wait_probe_coordinator_entry(void)
             __atomic_store_n(&gui_wait_probe_phase, 2U, __ATOMIC_RELEASE);
             long timeout_result =
                 gui_server_wait_event(pid, window, &event, 50U);
+            if (timeout_result != 0L)
+            {
+                serial_write("VANTAOS_GUI_WAIT_PROBE_TIMEOUT_RESULT=");
+                serial_write(timeout_result == -11L ? "SLEEP_REJECTED\n" :
+                             (timeout_result == -9L ? "WINDOW_GONE\n" :
+                              "OTHER_ERROR\n"));
+            }
             timeout_ok = timeout_result == 0L;
             (void)gui_server_close_window(pid, window);
         }

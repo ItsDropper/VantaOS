@@ -162,11 +162,9 @@ void sleep_ms(uint32_t ms) {
     {
         while (timer_get_ticks64() < deadline)
         {
+            /* This primitive returns only after the task is running again. */
             if (!process_sleep_current_until(deadline))
                 break;
-            scheduler_request_reschedule();
-            /* STI;HLT is atomic with respect to maskable IRQ delivery. */
-            __asm__ volatile ("sti; hlt" ::: "memory");
         }
         if (timer_get_ticks64() >= deadline)
             return;

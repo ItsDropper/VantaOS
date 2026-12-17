@@ -92,6 +92,57 @@ int main(void)
     assert(platform.io_apic_address==0xFEC00000U);
     assert(platform.cpu_count==1U);
 
+    /*
+     * Exercise the topology records used by SMP and interrupt routing:
+     * an ISA IRQ override and an x2APIC CPU whose ID cannot fit in the
+     * legacy eight-bit Local APIC record.
+     */
+    uint8_t valid_madt[102U];
+    memcpy(valid_madt, madt, 76U);
+    madt[76U] = 2U; madt[77U] = 10U;
+    madt[78U] = 0U; madt[79U] = 9U;
+    *(uint32_t*)(madt + 80U) = 20U;
+    *(uint16_t*)(madt + 84U) = 0x000FU;
+    madt[86U] = 9U; madt[87U] = 16U;
+    *(uint32_t*)(madt + 90U) = 0x1234U;
+    *(uint32_t*)(madt + 94U) = 1U;
+    *(uint32_t*)(madt + 98U) = 7U;
+    *(uint32_t*)(madt + 4U) = 102U;
+    checksum(madt, 102U, 9U);
+    memcpy(valid_madt, madt, sizeof(valid_madt));
+    assert(acpi_discover_platform(&platform));
+    assert(platform.cpu_count == 2U);
+    assert(platform.cpu_apic_ids[1] == 0x1234U);
+    assert(platform.override_count == 1U);
+    assert(platform.overrides[0].source_irq == 9U);
+    assert(platform.overrides[0].gsi == 20U);
+    assert(platform.overrides[0].flags == 0x000FU);
+
+    /* Known records with truncated payloads must invalidate the whole MADT. */
+    madt[87U] = 12U;
+    checksum(madt, 102U, 9U);
+    assert(!acpi_discover_platform(&platform));
+    memcpy(madt, valid_madt, sizeof(valid_madt));
+    madt[77U] = 8U;
+    checksum(madt, 102U, 9U);
+    assert(!acpi_discover_platform(&platform));
+    memcpy(madt, valid_madt, sizeof(valid_madt));
+
+    /* A valid prefix plus an orphan byte is a truncated MADT, not success. */
+    madt[102U] = 0U;
+    *(uint32_t*)(madt + 4U) = 103U;
+    checksum(madt, 103U, 9U);
+    assert(!acpi_discover_platform(&platform));
+    memcpy(madt, valid_madt, sizeof(valid_madt));
+
+    /* A zero-length subtable is rejected without advancing the parser. */
+    madt[77U] = 0U;
+    checksum(madt, 102U, 9U);
+    assert(!acpi_discover_platform(&platform));
+    memcpy(madt, valid_madt, sizeof(valid_madt));
+    *(uint32_t*)(madt + 4U) = 76U;
+    checksum(madt, 76U, 9U);
+
     /* An invalid extended pointer must fall back to the legacy DSDT. */
     *(uint64_t*)(fadt+140U)=0x105000U; checksum(fadt,148U,9U);
     assert(acpi_discover_tables(&info) && info.dsdt_address==0x103000U);

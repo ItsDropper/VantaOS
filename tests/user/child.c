@@ -343,36 +343,50 @@ int main(int argc, char** argv)
     static const char range_success[] = "VANTAOS_USER_FILE_RANGE_IO_OK\n";
     (void)vanta_write(range_success, sizeof(range_success) - 1U);
     const char* settings_args[] = { "/SYSTEM/SETTINGS.ELF", "--self-test" };
-    long settings_pid = vanta_spawn("/SYSTEM/SETTINGS.ELF", settings_args, 2U);
+    long settings_pid = -12;
+    /*
+     * A just-exited process can still be in the scheduler's deferred cleanup
+     * path. Retry only transient image-allocation failures, yielding between
+     * attempts so completed processes can release their address spaces and
+     * retained ELF backing before the Settings persistence probe is skipped.
+     */
+    static const char nested_begin[] =
+        "VANTAOS_USER_NESTED_SPAWN_BEGIN\\n";
+    (void)vanta_write(nested_begin, sizeof(nested_begin) - 1U);
+    for (unsigned int attempt = 0U; attempt < 256U; ++attempt)
+    {
+        settings_pid = vanta_spawn(
+            "/SYSTEM/SETTINGS.ELF", settings_args, 2U);
+        if (attempt == 0U)
+        {
+            static const char first_return[] =
+                "VANTAOS_USER_NESTED_SPAWN_FIRST_RETURN\\n";
+            (void)vanta_write(first_return, sizeof(first_return) - 1U);
+        }
+        if (settings_pid != -12)
+            break;
+        (void)vanta_yield();
+    }
+    static const char nested_returned[] =
+        "VANTAOS_USER_NESTED_SPAWN_LOOP_RETURNED\\n";
+    (void)vanta_write(nested_returned, sizeof(nested_returned) - 1U);
     if (settings_pid == -12)
     {
         /*
          * A bounded low-memory boot may legitimately lack room for another
-         * full ELF image. Treat -ENOMEM as a handled resource limit, not as a
-         * child-process crash; the parent still verifies our exit status.
+         * full ELF image after retries. Treat -ENOMEM as a handled resource
+         * limit, not as a child-process crash; CI accepts this only at 256 MiB.
          */
         static const char spawn_oom_handled[] =
             "VANTAOS_USER_NESTED_SPAWN_OOM_HANDLED\n";
         (void)vanta_write(spawn_oom_handled, sizeof(spawn_oom_handled) - 1U);
     }
-    else if (settings_pid <= 0)
-    {
-        static const char spawn_not_found[] =
-            "VANTAOS_USER_NESTED_SPAWN_NOT_FOUND\n";
-        static const char spawn_rejected[] =
-            "VANTAOS_USER_NESTED_SPAWN_REJECTED\n";
-        if (settings_pid == -2)
-            (void)vanta_write(spawn_not_found, sizeof(spawn_not_found) - 1U);
-        else
-            (void)vanta_write(spawn_rejected, sizeof(spawn_rejected) - 1U);
-        (void)vanta_write(failure, sizeof(failure) - 1U);
-        return 11;
-    }
-    else
+    else if (settings_pid > 0)
     {
         static const char nested_spawn_ok[] =
             "VANTAOS_USER_NESTED_SPAWN_OK\n";
         (void)vanta_write(nested_spawn_ok, sizeof(nested_spawn_ok) - 1U);
+
         int32_t settings_status = -1;
         long waited_settings = -VANTA_EAGAIN;
         for (unsigned int retries = 0U;
@@ -390,6 +404,19 @@ int main(int argc, char** argv)
         static const char nested_wait_ok[] =
             "VANTAOS_USER_NESTED_WAIT_OK\n";
         (void)vanta_write(nested_wait_ok, sizeof(nested_wait_ok) - 1U);
+    }
+    else
+    {
+        static const char spawn_not_found[] =
+            "VANTAOS_USER_NESTED_SPAWN_NOT_FOUND\n";
+        static const char spawn_rejected[] =
+            "VANTAOS_USER_NESTED_SPAWN_REJECTED\n";
+        if (settings_pid == -2)
+            (void)vanta_write(spawn_not_found, sizeof(spawn_not_found) - 1U);
+        else
+            (void)vanta_write(spawn_rejected, sizeof(spawn_rejected) - 1U);
+        (void)vanta_write(failure, sizeof(failure) - 1U);
+        return 11;
     }
 
     (void)vanta_write(list_success, sizeof(list_success) - 1U);

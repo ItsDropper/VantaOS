@@ -325,14 +325,16 @@ static int syscall_read_char(struct exception_frame* frame)
 
 static int syscall_yield(struct exception_frame* frame)
 {
-    /* Defer the context switch to the timer IRQ return path. The syscall
-       frame is not an interrupt-scheduler frame and must not be switched
-       directly. HLT closes the race until the next interrupt observes the
-       per-CPU reschedule request. */
-    scheduler_request_reschedule();
-    __asm__ volatile ("sti; hlt; cli" : : : "memory");
+    /*
+     * The syscall entry stub has an explicit user-frame conversion path:
+     * returning nonzero makes it build the scheduler's IRQ-frame layout and
+     * call scheduler_reschedule() before iretq. Use that path instead of
+     * waiting for a timer interrupt to notice a deferred request. A timer
+     * based HLT here can strand a yielding user process when the CPU's
+     * scheduling clock is not the legacy BSP PIT (notably during SMP bring-up).
+     */
     frame->rax = 0U;
-    return 0;
+    return 1;
 }
 
 static int syscall_listdir(struct exception_frame* frame,

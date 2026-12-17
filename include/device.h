@@ -88,7 +88,12 @@ struct device_driver
     const device_id_t* ids;
     uint32_t id_count;
     device_probe_result_t (*probe)(device_t*);
-    /* Return nonzero only after hardware and all DMA access are quiescent. */
+    /*
+     * Must not mutate device->state or device->driver. Mask device interrupt
+     * sources, release/drain IRQ vectors, stop and verify all DMA, then release
+     * hardware resources. Return nonzero only when teardown is fully quiescent;
+     * failure or contract violation quarantines the device and retains resources.
+     */
     int (*remove)(device_t*);
     void* context;
 };

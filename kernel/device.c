@@ -420,11 +420,13 @@ int device_unbind(device_t* device)
     device_index = find_device_locked(device);
     driver_index = find_driver_locked(driver);
     if (device_index >= 0 && driver_index >= 0 &&
-        device->state == DEVICE_STATE_REMOVING &&
-        device->driver == driver &&
         devices[device_index].remove_active)
     {
-        if (removed)
+        int callback_preserved_contract =
+            device->state == DEVICE_STATE_REMOVING &&
+            device->driver == driver;
+
+        if (removed && callback_preserved_contract)
         {
             device->driver = 0;
             device->state = DEVICE_STATE_REGISTERED;
@@ -432,9 +434,11 @@ int device_unbind(device_t* device)
         else
         {
             /*
-             * Hardware quiescence was not proven. Keep the driver attached
-             * and prevent all future acquisitions; reclaim nothing here.
+             * Either hardware quiescence failed or the callback mutated
+             * registry-owned lifecycle fields. In both cases retain the
+             * original driver association and quarantine all resources.
              */
+            device->driver = driver;
             device->state = DEVICE_STATE_QUARANTINED;
         }
         devices[device_index].remove_active = 0U;

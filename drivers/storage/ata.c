@@ -39,6 +39,23 @@ static uint8_t last_error;
 static uint8_t last_signature_mid;
 static uint8_t last_signature_high;
 
+#ifdef VANTAOS_SELF_TEST
+static void ata_diag_hex(const char* label, uint8_t value)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    char hex[2] = {digits[(value >> 4) & 0x0FU], digits[value & 0x0FU]};
+    serial_write(label);
+    serial_write_bytes(hex, sizeof(hex));
+    serial_write("\n");
+}
+
+static void ata_diag_flush_failure(void)
+{
+    ata_diag_hex("VANTAOS_ATA_FLUSH_STATUS=0x", last_status);
+    ata_diag_hex("VANTAOS_ATA_FLUSH_ERROR=0x", last_error);
+}
+#endif
+
 static device_t ata_controller_device = {
     .name = "ata-legacy0",
     .bus = DEVICE_BUS_PLATFORM,
@@ -458,6 +475,7 @@ int ata_write_sectors(uint32_t lba, uint8_t count, const void* buffer)
     {
 #ifdef VANTAOS_SELF_TEST
         serial_write("VANTAOS_ATA_WRITE_FAIL_FLUSH\n");
+        ata_diag_flush_failure();
 #endif
         return 0;
     }

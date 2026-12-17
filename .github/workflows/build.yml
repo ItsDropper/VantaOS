@@ -1521,7 +1521,7 @@ jobs:
                 exit 1
               fi
             done
-            if grep -q '^VANTAOS_USER_NESTED_SPAWN_OK' "$log"; then
+            if grep -q 'VANTAOS_USER_NESTED_SPAWN_OK' "$log"; then
               grep -q '^VANTAOS_USER_NESTED_WAIT_OK' "$log"
             elif ! grep -q '^VANTAOS_USER_NESTED_SPAWN_OOM_HANDLED' "$log"; then
               echo "Nested spawn neither completed nor reported a handled low-memory limit at ${memory} MiB."

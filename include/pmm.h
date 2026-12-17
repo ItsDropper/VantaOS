@@ -35,6 +35,14 @@ int pmm_alloc_contiguous_blocks(uint32_t count, void **base_address);
 int pmm_alloc_contiguous_blocks_below(uint32_t count,
                                       uint64_t max_address_exclusive,
                                       void **base_address);
+/*
+ * Allocate a physically contiguous run whose base satisfies alignment and
+ * whose complete byte range does not cross boundary (zero disables it).
+ * Alignment and nonzero boundary must be powers of two and page multiples.
+ */
+int pmm_alloc_contiguous_blocks_constrained(
+    uint32_t count, uint64_t max_address_exclusive,
+    uint64_t alignment, uint64_t boundary, void **base_address);
 /* Free a pointer returned by a PMM allocator (identity or direct-map alias). */
 void pmm_free_block(void* ptr);
 uint32_t pmm_get_total_blocks(void);

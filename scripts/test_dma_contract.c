@@ -21,6 +21,9 @@ int pmm_alloc_contiguous_blocks(uint32_t count, void** base)
 int pmm_alloc_contiguous_blocks_below(uint32_t count, uint64_t limit,
                                       void** base)
 { (void)count; (void)limit; (void)base; return 0; }
+int pmm_alloc_contiguous_blocks_constrained(uint32_t count, uint64_t limit,
+    uint64_t alignment, uint64_t boundary, void** base)
+{ (void)count; (void)limit; (void)alignment; (void)boundary; (void)base; return 0; }
 static void* freed_page;
 void pmm_free_block(void* page) { freed_page = page; }
 
@@ -31,7 +34,7 @@ int main(void)
         .physical_address = 0x1000U,
         .size = 4096U
     };
-    dma_device_t device = { .dma_mask = 0x1FFFU };
+    dma_device_t device = { .dma_mask = 0x1FFFU, .alignment = 4096U };
 
     assert(dma_page_is_valid_for_device(&device, &page));
     device.dma_mask = 0x1FFEU;
@@ -41,6 +44,18 @@ int main(void)
     device.dma_mask = UINT64_MAX;
     assert(dma_page_is_valid_for_device(&device, &page));
     assert(dma_page_is_valid(&page));
+    assert(dma_device_constraints_valid(&device, 4096U));
+    assert(dma_range_is_valid_for_device(&device, 0x1000U, 4096U));
+    assert(!dma_range_is_valid_for_device(&device, 0x1001U, 4096U));
+    device.alignment = 8192U;
+    assert(!dma_range_is_valid_for_device(&device, 0x1000U, 4096U));
+    assert(dma_range_is_valid_for_device(&device, 0x2000U, 4096U));
+    device.alignment = 4096U;
+    device.boundary = 0x10000U;
+    assert(dma_range_is_valid_for_device(&device, 0xF000U, 4096U));
+    assert(!dma_range_is_valid_for_device(&device, 0xF000U, 8192U));
+    assert(!dma_range_is_valid_for_device(&device, 0xF800U, 4096U));
+    device.boundary = 0U;
 
     page.physical_address = 0x1001U;
     page.virtual_address = (void*)(uintptr_t)0x1001U;

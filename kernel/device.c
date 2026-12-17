@@ -438,6 +438,7 @@ int device_unbind(device_t* device)
              * registry-owned lifecycle fields. In both cases retain the
              * original driver association and quarantine all resources.
              */
+            removed = 0;
             device->driver = driver;
             device->state = DEVICE_STATE_QUARANTINED;
         }

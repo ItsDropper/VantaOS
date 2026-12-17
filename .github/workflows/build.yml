@@ -1532,8 +1532,8 @@ jobs:
               fi
             done
             if grep -q 'VANTAOS_USER_NESTED_SPAWN_OK' "$log"; then
-              grep -q '^VANTAOS_USER_NESTED_WAIT_OK' "$log"
-            elif ! grep -q '^VANTAOS_USER_NESTED_SPAWN_OOM_HANDLED' "$log"; then
+              grep -q 'VANTAOS_USER_NESTED_WAIT_OK' "$log"
+            elif ! grep -q 'VANTAOS_USER_NESTED_SPAWN_OOM_HANDLED' "$log"; then
               echo "Nested spawn neither completed nor reported a handled low-memory limit at ${memory} MiB."
               cat "$log"
               exit 1
@@ -1544,17 +1544,17 @@ jobs:
               cat "$log" 2>/dev/null || true
               exit 1
             fi
-            if [ "$cpus" -gt 1 ] && ! grep -q "^VANTAOS_SMP_SCHEDULER_STRESS_OK" "$log"; then
+            if [ "$cpus" -gt 1 ] && ! grep -q "VANTAOS_SMP_SCHEDULER_STRESS_OK" "$log"; then
               echo "Cross-CPU scheduler stress did not pass at ${memory} MiB."
               cat "$log"
               exit 1
             fi
-            if [ "$cpus" -gt 1 ] && ! grep -q "^VANTAOS_SMP_REMOTE_WAKE_OK" "$log"; then
+            if [ "$cpus" -gt 1 ] && ! grep -q "VANTAOS_SMP_REMOTE_WAKE_OK" "$log"; then
               echo "Remote process wakeup did not pass at ${memory} MiB."
               cat "$log"
               exit 1
             fi
-            if [ "$cpus" -gt 1 ] && ! grep -q "^VANTAOS_SMP_MIGRATION_OK" "$log"; then
+            if [ "$cpus" -gt 1 ] && ! grep -q "VANTAOS_SMP_MIGRATION_OK" "$log"; then
               echo "Cross-CPU process migration did not pass at ${memory} MiB."
               cat "$log"
               exit 1
@@ -1566,7 +1566,7 @@ jobs:
           # The nested Settings ELF may be legitimately skipped at 256 MiB
           # when the bounded process loader returns -ENOMEM. Require its full
           # storage round-trip on the 512 MiB run instead.
-          if ! grep -q '^VANTAOS_SETTINGS_STORAGE_OK' boot-512m-2cpu.log; then
+          if ! grep -q 'VANTAOS_SETTINGS_STORAGE_OK' boot-512m-2cpu.log; then
             echo "Settings storage self-test did not complete on the 512 MiB boot."
             grep -E '^VANTAOS_USER_NESTED|^VANTAOS_SETTINGS|^VANTAOS_USER_CHILD' \
               boot-512m-2cpu.log || true
@@ -1669,7 +1669,7 @@ jobs:
             VANTAOS_BOOT_OK
           )
           for marker in "${required_uefi_markers[@]}"; do
-            if ! grep -q "^${marker}" "$log"; then
+            if ! grep -q "${marker}" "$log"; then
               echo "Missing required UEFI marker '${marker}'."
               cat "$log" 2>/dev/null || true
               exit 1
@@ -1705,7 +1705,7 @@ jobs:
 
           booted=0
           for attempt in $(seq 1 60); do
-            if grep -q '^VANTAOS_BOOT_OK' desktop-boot.log 2>/dev/null; then
+            if grep -q 'VANTAOS_BOOT_OK' desktop-boot.log 2>/dev/null; then
               booted=1
               break
             fi

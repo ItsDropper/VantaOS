@@ -8,12 +8,18 @@
 #include "ahci.h"
 
 #include "ahci_pci.h"
+#include "ahci_prdt.h"
+#include "block_device.h"
+#include "dma.h"
 #include "mmio.h"
 #include "pci.h"
 #include "serial.h"
+#include "spinlock.h"
+#include "timer.h"
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #define AHCI_PCI_CLASS       0x01U
 #define AHCI_PCI_SUBCLASS    0x06U
@@ -21,87 +27,848 @@
 
 #define AHCI_REG_CAP         0x00U
 #define AHCI_REG_GHC         0x04U
+#define AHCI_REG_IS          0x08U
 #define AHCI_REG_PI          0x0CU
 #define AHCI_REG_VS          0x10U
+#define AHCI_REG_CAP2        0x24U
+#define AHCI_REG_BOHC        0x28U
 
+#define AHCI_GHC_HR          (1U << 0)
+#define AHCI_GHC_IE          (1U << 1)
+#define AHCI_GHC_AE          (1U << 31)
+#define AHCI_CAP_SSS         (1U << 27)
+#define AHCI_CAP2_BOH        (1U << 0)
+#define AHCI_BOHC_BOS        (1U << 0)
+#define AHCI_BOHC_OOS        (1U << 1)
+#define AHCI_BOHC_BB         (1U << 4)
+
+#define AHCI_PORT_BASE       0x100U
+#define AHCI_PORT_SIZE       0x80U
+#define AHCI_PORT_CLB        0x00U
+#define AHCI_PORT_CLBU       0x04U
+#define AHCI_PORT_FB         0x08U
+#define AHCI_PORT_FBU        0x0CU
+#define AHCI_PORT_IS         0x10U
+#define AHCI_PORT_IE         0x14U
+#define AHCI_PORT_CMD        0x18U
+#define AHCI_PORT_TFD        0x20U
+#define AHCI_PORT_SIG        0x24U
+#define AHCI_PORT_SSTS       0x28U
+#define AHCI_PORT_SCTL       0x2CU
+#define AHCI_PORT_SERR       0x30U
+#define AHCI_PORT_SACT       0x34U
+#define AHCI_PORT_CI         0x38U
+
+#define AHCI_PCMD_ST         (1U << 0)
+#define AHCI_PCMD_SUD        (1U << 1)
+#define AHCI_PCMD_POD        (1U << 2)
+#define AHCI_PCMD_FRE        (1U << 4)
+#define AHCI_PCMD_FR         (1U << 14)
+#define AHCI_PCMD_CR         (1U << 15)
+#define AHCI_PCMD_CLO        (1U << 3)
+
+#define AHCI_PIS_TFES        (1U << 30)
+#define AHCI_TFD_ERR         (1U << 0)
+#define AHCI_TFD_DRQ         (1U << 3)
+#define AHCI_TFD_BSY         (1U << 7)
+#define AHCI_SSTS_DET_MASK   0x0FU
+#define AHCI_SSTS_IPM_MASK   0x0F00U
+#define AHCI_SSTS_IPM_ACTIVE 0x0100U
+#define AHCI_SIG_ATA         0x00000101U
+
+#define AHCI_FIS_REG_H2D     0x27U
+#define AHCI_FIS_COMMAND     0x80U
+#define ATA_CMD_IDENTIFY     0xECU
+#define ATA_CMD_READ_DMA_EXT 0x25U
+#define ATA_CMD_WRITE_DMA_EXT 0x35U
+#define ATA_CMD_FLUSH_EXT    0xEAU
+
+#define AHCI_SECTOR_SIZE     512U
+#define AHCI_COMMAND_TIMEOUT_MS 30000U
+#define AHCI_WAIT_FALLBACK_SPINS 100000000U
+#define AHCI_MAX_PORTS       32U
+#define AHCI_MAX_COMMAND_SLOTS 32U
+#define AHCI_COMMAND_SLOT   0U
+#define AHCI_DMA_MASK       0xFFFFFFFFULL
+
+typedef struct
+{
+    uint8_t fis_type;
+    uint8_t flags;
+    uint8_t command;
+    uint8_t feature_low;
+    uint8_t lba0;
+    uint8_t lba1;
+    uint8_t lba2;
+    uint8_t device;
+    uint8_t lba3;
+    uint8_t lba4;
+    uint8_t lba5;
+    uint8_t feature_high;
+    uint8_t count_low;
+    uint8_t count_high;
+    uint8_t icc;
+    uint8_t control;
+    uint8_t reserved[4];
+} ahci_fis_h2d_t;
+
+typedef struct
+{
+    uint16_t flags;
+    uint16_t prdt_length;
+    volatile uint32_t transferred_bytes;
+    uint32_t reserved;
+    uint32_t table_base_low;
+    uint32_t table_base_high;
+    uint32_t reserved2[4];
+} ahci_command_header_t;
+
+typedef struct
+{
+    uint32_t data_base_low;
+    uint32_t data_base_high;
+    uint32_t reserved;
+    uint32_t byte_count_and_interrupt;
+} ahci_prdt_hw_t;
+
+typedef struct
+{
+    ahci_fis_h2d_t command_fis;
+    uint8_t atapi_command[16];
+    uint8_t reserved[48];
+    ahci_prdt_hw_t prdt[1];
+} ahci_command_table_t;
+
+typedef struct
+{
+    const struct pci_device* pci;
+    volatile uint8_t* registers;
+    uint32_t port_number;
+    uint32_t command_slots;
+    uint64_t sector_count;
+    uint8_t supports_flush_ext;
+    uint8_t online;
+    uint8_t failed;
+    spinlock_t io_lock;
+    dma_page_t command_list;
+    dma_page_t received_fis;
+    dma_page_t command_table;
+    dma_page_t data;
+    block_device_t block;
+} ahci_port_t;
+
+typedef struct
+{
+    const struct pci_device* pci;
+    volatile uint8_t* registers;
+    uint32_t cap;
+    uint32_t cap2;
+    uint32_t implemented_ports;
+    uint32_t port_count;
+    uint8_t initialized;
+    uint8_t bus_master_enabled;
+    ahci_port_t ports[AHCI_MAX_PORTS];
+} ahci_controller_t;
+
+static ahci_controller_t controllers[8];
+static uint32_t controller_count;
 static int initialized;
 
-static uint32_t ahci_mmio_read32(volatile uint8_t* registers, uint32_t offset)
+static const dma_device_t ahci_dma_device = {
+    .dma_mask = AHCI_DMA_MASK,
+    .address_bits = 32U,
+    .alignment = 4096U,
+    .boundary = 4096U
+};
+
+static uint32_t ahci_read32(volatile uint8_t* base, uint32_t offset)
 {
-    return *(volatile uint32_t*)(registers + offset);
+    return *(volatile uint32_t*)(base + offset);
 }
 
-/*
- * This deliberately only probes controllers whose PCI command register has
- * I/O decode, memory decode and bus mastering disabled. BAR sizing temporarily
- * writes all ones to the BAR, so it must never run against an active function.
- * This discovery stage does not reset the HBA or enable DMA.
- */
-static int ahci_probe_inactive_pci_function(const struct pci_device* pci)
+static void ahci_write32(volatile uint8_t* base, uint32_t offset,
+                         uint32_t value)
 {
-    uint16_t saved_command;
+    *(volatile uint32_t*)(base + offset) = value;
+    __asm__ volatile ("" ::: "memory");
+}
+
+static uint32_t ahci_port_read(ahci_port_t* port, uint32_t offset)
+{
+    return ahci_read32(port->registers, AHCI_PORT_BASE +
+                       port->port_number * AHCI_PORT_SIZE + offset);
+}
+
+static void ahci_port_write(ahci_port_t* port, uint32_t offset,
+                            uint32_t value)
+{
+    ahci_write32(port->registers, AHCI_PORT_BASE +
+                 port->port_number * AHCI_PORT_SIZE + offset, value);
+}
+
+static int ahci_wait_register(volatile uint8_t* base, uint32_t offset,
+                              uint32_t mask, uint32_t expected,
+                              uint32_t timeout_ms)
+{
+    uint64_t start = timer_get_monotonic_ms();
+    uint64_t last = start;
+    uint32_t stalled = 0U;
+
+    for (;;)
+    {
+        if ((ahci_read32(base, offset) & mask) == expected)
+            return 1;
+
+        uint64_t now = timer_get_monotonic_ms();
+        if (now - start >= timeout_ms)
+            return 0;
+        if (now == last)
+        {
+            if (++stalled >= AHCI_WAIT_FALLBACK_SPINS)
+                return 0;
+        }
+        else
+        {
+            last = now;
+            stalled = 0U;
+        }
+        __asm__ volatile ("pause" ::: "memory");
+    }
+}
+
+static int ahci_wait_port(ahci_port_t* port, uint32_t offset,
+                          uint32_t mask, uint32_t expected,
+                          uint32_t timeout_ms)
+{
+    uint64_t start = timer_get_monotonic_ms();
+    uint64_t last = start;
+    uint32_t stalled = 0U;
+
+    for (;;)
+    {
+        if ((ahci_port_read(port, offset) & mask) == expected)
+            return 1;
+        uint64_t now = timer_get_monotonic_ms();
+        if (now - start >= timeout_ms)
+            return 0;
+        if (now == last)
+        {
+            if (++stalled >= AHCI_WAIT_FALLBACK_SPINS)
+                return 0;
+        }
+        else
+        {
+            last = now;
+            stalled = 0U;
+        }
+        __asm__ volatile ("pause" ::: "memory");
+    }
+}
+
+static int ahci_stop_port(ahci_port_t* port)
+{
+    uint32_t command = ahci_port_read(port, AHCI_PORT_CMD);
+    command &= ~AHCI_PCMD_ST;
+    ahci_port_write(port, AHCI_PORT_CMD, command);
+    if (!ahci_wait_port(port, AHCI_PORT_CMD, AHCI_PCMD_CR, 0U, 5000U))
+        return 0;
+
+    command = ahci_port_read(port, AHCI_PORT_CMD);
+    command &= ~AHCI_PCMD_FRE;
+    ahci_port_write(port, AHCI_PORT_CMD, command);
+    return ahci_wait_port(port, AHCI_PORT_CMD, AHCI_PCMD_FR, 0U, 5000U);
+}
+
+static int ahci_firmware_handoff(ahci_controller_t* controller)
+{
+    if (!(controller->cap2 & AHCI_CAP2_BOH))
+        return 1;
+
+    uint32_t bohc = ahci_read32(controller->registers, AHCI_REG_BOHC);
+    ahci_write32(controller->registers, AHCI_REG_BOHC,
+                 bohc | AHCI_BOHC_OOS);
+
+    uint64_t start = timer_get_monotonic_ms();
+    uint64_t last = start;
+    uint32_t stalled = 0U;
+    for (;;)
+    {
+        bohc = ahci_read32(controller->registers, AHCI_REG_BOHC);
+        if (!(bohc & (AHCI_BOHC_BOS | AHCI_BOHC_BB)))
+            return 1;
+
+        uint64_t now = timer_get_monotonic_ms();
+        if (now - start >= 2500U)
+            return 0;
+        if (now == last)
+        {
+            if (++stalled >= AHCI_WAIT_FALLBACK_SPINS)
+                return 0;
+        }
+        else
+        {
+            last = now;
+            stalled = 0U;
+        }
+        __asm__ volatile ("pause" ::: "memory");
+    }
+}
+
+static int ahci_stop_all_ports(ahci_controller_t* controller)
+{
+    for (uint32_t i = 0U; i < controller->port_count; ++i)
+    {
+        if (!(controller->implemented_ports & (1U << i)))
+            continue;
+        ahci_port_t temporary = {
+            .registers = controller->registers,
+            .port_number = i
+        };
+        if (!ahci_stop_port(&temporary))
+            return 0;
+    }
+    return 1;
+}
+
+static int ahci_reset_controller(ahci_controller_t* controller)
+{
+    uint32_t ghc = ahci_read32(controller->registers, AHCI_REG_GHC);
+    ahci_write32(controller->registers, AHCI_REG_GHC,
+                 (ghc | AHCI_GHC_HR) & ~AHCI_GHC_IE);
+    if (!ahci_wait_register(controller->registers, AHCI_REG_GHC,
+                            AHCI_GHC_HR, 0U, 1000U))
+        return 0;
+
+    ghc = ahci_read32(controller->registers, AHCI_REG_GHC);
+    ahci_write32(controller->registers, AHCI_REG_GHC,
+                 (ghc | AHCI_GHC_AE) & ~AHCI_GHC_IE);
+    return (ahci_read32(controller->registers, AHCI_REG_GHC) &
+            AHCI_GHC_AE) != 0U;
+}
+
+static int ahci_allocate_port_dma(ahci_port_t* port)
+{
+    if (!dma_alloc_page_for_device(&ahci_dma_device, &port->command_list))
+        return 0;
+    if (!dma_alloc_page_for_device(&ahci_dma_device, &port->received_fis))
+        return 0;
+    if (!dma_alloc_page_for_device(&ahci_dma_device, &port->command_table))
+        return 0;
+    if (!dma_alloc_page_for_device(&ahci_dma_device, &port->data))
+        return 0;
+    return 1;
+}
+
+static void ahci_release_port_dma(ahci_port_t* port)
+{
+    dma_free_page(&port->data);
+    dma_free_page(&port->command_table);
+    dma_free_page(&port->received_fis);
+    dma_free_page(&port->command_list);
+}
+
+static int ahci_start_port(ahci_controller_t* controller, uint32_t number,
+                           ahci_port_t* port)
+{
+    uint32_t base = AHCI_PORT_BASE + number * AHCI_PORT_SIZE;
+    uint32_t status = ahci_read32(controller->registers, base + AHCI_PORT_SSTS);
+    uint32_t signature = ahci_read32(controller->registers, base + AHCI_PORT_SIG);
+    uint32_t command = ahci_read32(controller->registers, base + AHCI_PORT_CMD);
+
+    if ((status & AHCI_SSTS_DET_MASK) != 3U ||
+        (status & AHCI_SSTS_IPM_MASK) != AHCI_SSTS_IPM_ACTIVE ||
+        signature != AHCI_SIG_ATA)
+        return 0;
+
+    *port = (ahci_port_t){0};
+    port->pci = controller->pci;
+    port->registers = controller->registers;
+    port->port_number = number;
+    port->command_slots = ((controller->cap >> 8) & 0x1FU) + 1U;
+    if (port->command_slots > AHCI_MAX_COMMAND_SLOTS)
+        port->command_slots = AHCI_MAX_COMMAND_SLOTS;
+    port->io_lock = (spinlock_t)SPINLOCK_INITIALIZER;
+
+    if (!ahci_allocate_port_dma(port))
+    {
+        ahci_release_port_dma(port);
+        return 0;
+    }
+
+    /* All DMA objects are validated and zeroed before bus mastering starts. */
+    ahci_port_write(port, AHCI_PORT_CLB,
+                    (uint32_t)port->command_list.physical_address);
+    ahci_port_write(port, AHCI_PORT_CLBU,
+                    (uint32_t)(port->command_list.physical_address >> 32));
+    ahci_port_write(port, AHCI_PORT_FB,
+                    (uint32_t)port->received_fis.physical_address);
+    ahci_port_write(port, AHCI_PORT_FBU,
+                    (uint32_t)(port->received_fis.physical_address >> 32));
+    ahci_port_write(port, AHCI_PORT_IS, UINT32_MAX);
+    ahci_port_write(port, AHCI_PORT_SERR, UINT32_MAX);
+    ahci_port_write(port, AHCI_PORT_IE, 0U);
+
+    command = ahci_port_read(port, AHCI_PORT_CMD);
+    command |= AHCI_PCMD_FRE;
+    if (controller->cap & AHCI_CAP_SSS)
+        command |= AHCI_PCMD_SUD;
+    ahci_port_write(port, AHCI_PORT_CMD, command);
+    if (!ahci_wait_port(port, AHCI_PORT_CMD, AHCI_PCMD_FR,
+                        AHCI_PCMD_FR, 1000U))
+    {
+        ahci_stop_port(port);
+        ahci_release_port_dma(port);
+        return 0;
+    }
+
+    command = ahci_port_read(port, AHCI_PORT_CMD);
+    command |= AHCI_PCMD_ST;
+    ahci_port_write(port, AHCI_PORT_CMD, command);
+    if (!ahci_wait_port(port, AHCI_PORT_CMD, AHCI_PCMD_CR,
+                        AHCI_PCMD_CR, 1000U))
+    {
+        ahci_stop_port(port);
+        ahci_release_port_dma(port);
+        return 0;
+    }
+    return 1;
+}
+
+static int ahci_issue_command(ahci_port_t* port, uint8_t command,
+                              uint64_t lba, uint16_t sector_count,
+                              int write, uint32_t data_bytes)
+{
+    ahci_command_header_t* headers =
+        (ahci_command_header_t*)port->command_list.virtual_address;
+    ahci_command_table_t* table =
+        (ahci_command_table_t*)port->command_table.virtual_address;
+    uint32_t bit = 1U << AHCI_COMMAND_SLOT;
+
+    if (!port->online || port->failed || data_bytes > AHCI_SECTOR_SIZE ||
+        (data_bytes != 0U && !dma_page_is_valid_for_device(
+            &ahci_dma_device, &port->data)))
+        return 0;
+    if (!ahci_wait_port(port, AHCI_PORT_CI, bit, 0U, 1000U))
+        return 0;
+
+    memset(&headers[AHCI_COMMAND_SLOT], 0, sizeof(headers[0]));
+    memset(table, 0, sizeof(*table));
+    headers[AHCI_COMMAND_SLOT].flags = (uint16_t)(5U | (write ? (1U << 6) : 0U));
+    headers[AHCI_COMMAND_SLOT].prdt_length = data_bytes ? 1U : 0U;
+    headers[AHCI_COMMAND_SLOT].table_base_low =
+        (uint32_t)port->command_table.physical_address;
+    headers[AHCI_COMMAND_SLOT].table_base_high =
+        (uint32_t)(port->command_table.physical_address >> 32);
+
+    table->command_fis.fis_type = AHCI_FIS_REG_H2D;
+    table->command_fis.flags = AHCI_FIS_COMMAND;
+    table->command_fis.command = command;
+    table->command_fis.device = 0x40U;
+    table->command_fis.lba0 = (uint8_t)lba;
+    table->command_fis.lba1 = (uint8_t)(lba >> 8);
+    table->command_fis.lba2 = (uint8_t)(lba >> 16);
+    table->command_fis.lba3 = (uint8_t)(lba >> 24);
+    table->command_fis.lba4 = (uint8_t)(lba >> 32);
+    table->command_fis.lba5 = (uint8_t)(lba >> 40);
+    table->command_fis.count_low = (uint8_t)sector_count;
+    table->command_fis.count_high = (uint8_t)(sector_count >> 8);
+
+    if (data_bytes != 0U)
+    {
+        table->prdt[0].data_base_low =
+            (uint32_t)port->data.physical_address;
+        table->prdt[0].data_base_high =
+            (uint32_t)(port->data.physical_address >> 32);
+        table->prdt[0].reserved = 0U;
+        table->prdt[0].byte_count_and_interrupt =
+            ((data_bytes - 1U) & AHCI_PRDT_DBC_MASK) | AHCI_PRDT_IOC;
+    }
+
+    ahci_port_write(port, AHCI_PORT_IS, UINT32_MAX);
+    ahci_port_write(port, AHCI_PORT_SERR, UINT32_MAX);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    ahci_port_write(port, AHCI_PORT_CI, bit);
+
+    uint64_t start = timer_get_monotonic_ms();
+    uint64_t last = start;
+    uint32_t stalled = 0U;
+    for (;;)
+    {
+        uint32_t interrupt_status = ahci_port_read(port, AHCI_PORT_IS);
+        uint32_t task_file = ahci_port_read(port, AHCI_PORT_TFD);
+        uint32_t active = ahci_port_read(port, AHCI_PORT_CI);
+        if (interrupt_status & AHCI_PIS_TFES)
+        {
+            port->failed = 1U;
+            return 0;
+        }
+        if (!(active & bit))
+        {
+            __atomic_thread_fence(__ATOMIC_ACQUIRE);
+            if (task_file & (AHCI_TFD_ERR | AHCI_TFD_DF))
+            {
+                port->failed = 1U;
+                return 0;
+            }
+            return 1;
+        }
+
+        uint64_t now = timer_get_monotonic_ms();
+        if (now - start >= AHCI_COMMAND_TIMEOUT_MS)
+            break;
+        if (now == last)
+        {
+            if (++stalled >= AHCI_WAIT_FALLBACK_SPINS)
+                break;
+        }
+        else
+        {
+            last = now;
+            stalled = 0U;
+        }
+        __asm__ volatile ("pause" ::: "memory");
+    }
+
+    /*
+     * Do not reuse or free command/data memory while the HBA may still DMA.
+     * Stop the engine and prove CR/FR clear. A failed stop quarantines every
+     * DMA allocation for this port and makes the block device unavailable.
+     */
+    port->failed = 1U;
+    if (ahci_stop_port(port))
+    {
+        port->online = 0U;
+        ahci_port_write(port, AHCI_PORT_CLB, 0U);
+        ahci_port_write(port, AHCI_PORT_CLBU, 0U);
+        ahci_port_write(port, AHCI_PORT_FB, 0U);
+        ahci_port_write(port, AHCI_PORT_FBU, 0U);
+        ahci_release_port_dma(port);
+    }
+    else
+    {
+        serial_write("VANTAOS_AHCI_DMA_RETAINED_AFTER_TIMEOUT\n");
+    }
+    return 0;
+}
+
+static int ahci_identify(ahci_port_t* port)
+{
+    uint16_t* identify = (uint16_t*)port->data.virtual_address;
+    if (!ahci_issue_command(port, ATA_CMD_IDENTIFY, 0U, 0U, 0,
+                            AHCI_SECTOR_SIZE))
+        return 0;
+
+    uint64_t sectors = (uint64_t)identify[100] |
+                       ((uint64_t)identify[101] << 16) |
+                       ((uint64_t)identify[102] << 32) |
+                       ((uint64_t)identify[103] << 48);
+    uint16_t command_set_83 = identify[83];
+    uint16_t command_set_84 = identify[84];
+    uint16_t sector_info = identify[106];
+
+    /* Require LBA48 and the ATA-defined valid word marker. */
+    if (!(command_set_83 & (1U << 14)) ||
+        !(command_set_83 & (1U << 10)) ||
+        sectors == 0U || sectors > (UINT64_MAX / AHCI_SECTOR_SIZE))
+        return 0;
+
+    /* Only expose the 512-byte logical-sector format implemented here. */
+    if ((sector_info & 0xC000U) == 0x4000U &&
+        (sector_info & (1U << 12)))
+    {
+        uint32_t words_per_sector =
+            (uint32_t)identify[117] | ((uint32_t)identify[118] << 16);
+        if (words_per_sector != 256U)
+            return 0;
+    }
+    else if ((sector_info & 0xC000U) == 0x4000U &&
+             (sector_info & (1U << 13)))
+    {
+        return 0;
+    }
+
+    port->sector_count = sectors;
+    port->supports_flush_ext =
+        ((command_set_83 & (1U << 13)) != 0U) &&
+        ((command_set_84 & (1U << 14)) != 0U);
+    return 1;
+}
+
+static block_status_t ahci_block_read(block_device_t* device, uint64_t lba,
+                                      uint32_t count, void* buffer)
+{
+    ahci_port_t* port = (ahci_port_t*)device->driver_data;
+    if (!port || !buffer || count == 0U)
+        return BLOCK_STATUS_INVALID;
+    if (!port->online || port->failed)
+        return BLOCK_STATUS_NOT_READY;
+    if (lba >= port->sector_count ||
+        (uint64_t)count > port->sector_count - lba)
+        return BLOCK_STATUS_OUT_OF_RANGE;
+
+    uint64_t flags = spinlock_lock_irqsave(&port->io_lock);
+    uint8_t* output = (uint8_t*)buffer;
+    for (uint32_t i = 0U; i < count; ++i)
+    {
+        if (!ahci_issue_command(port, ATA_CMD_READ_DMA_EXT, lba + i,
+                                1U, 0, AHCI_SECTOR_SIZE))
+        {
+            spinlock_unlock_irqrestore(&port->io_lock, flags);
+            return port->failed ? BLOCK_STATUS_IO_ERROR : BLOCK_STATUS_TIMEOUT;
+        }
+        memcpy(output + (size_t)i * AHCI_SECTOR_SIZE,
+               port->data.virtual_address, AHCI_SECTOR_SIZE);
+    }
+    spinlock_unlock_irqrestore(&port->io_lock, flags);
+    return BLOCK_STATUS_OK;
+}
+
+static block_status_t ahci_block_write(block_device_t* device, uint64_t lba,
+                                       uint32_t count, const void* buffer)
+{
+    ahci_port_t* port = (ahci_port_t*)device->driver_data;
+    if (!port || !buffer || count == 0U)
+        return BLOCK_STATUS_INVALID;
+    if (!port->online || port->failed)
+        return BLOCK_STATUS_NOT_READY;
+    if (lba >= port->sector_count ||
+        (uint64_t)count > port->sector_count - lba)
+        return BLOCK_STATUS_OUT_OF_RANGE;
+
+    uint64_t flags = spinlock_lock_irqsave(&port->io_lock);
+    const uint8_t* input = (const uint8_t*)buffer;
+    for (uint32_t i = 0U; i < count; ++i)
+    {
+        memcpy(port->data.virtual_address,
+               input + (size_t)i * AHCI_SECTOR_SIZE, AHCI_SECTOR_SIZE);
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+        if (!ahci_issue_command(port, ATA_CMD_WRITE_DMA_EXT, lba + i,
+                                1U, 1, AHCI_SECTOR_SIZE))
+        {
+            spinlock_unlock_irqrestore(&port->io_lock, flags);
+            return port->failed ? BLOCK_STATUS_IO_ERROR : BLOCK_STATUS_TIMEOUT;
+        }
+    }
+    spinlock_unlock_irqrestore(&port->io_lock, flags);
+    return BLOCK_STATUS_OK;
+}
+
+static block_status_t ahci_block_flush(block_device_t* device)
+{
+    ahci_port_t* port = (ahci_port_t*)device->driver_data;
+    if (!port || !port->online || port->failed)
+        return BLOCK_STATUS_NOT_READY;
+    if (!port->supports_flush_ext)
+        return BLOCK_STATUS_UNSUPPORTED;
+
+    uint64_t flags = spinlock_lock_irqsave(&port->io_lock);
+    int ok = ahci_issue_command(port, ATA_CMD_FLUSH_EXT, 0U, 0U, 0, 0U);
+    spinlock_unlock_irqrestore(&port->io_lock, flags);
+    return ok ? BLOCK_STATUS_OK : BLOCK_STATUS_IO_ERROR;
+}
+
+static const block_device_ops_t ahci_block_ops = {
+    .read = ahci_block_read,
+    .write = ahci_block_write,
+    .flush = ahci_block_flush
+};
+
+static int ahci_prepare_controller(const struct pci_device* pci,
+                                  ahci_controller_t* controller)
+{
+    uint16_t command;
     uint64_t bar = 0U;
     uint64_t bar_size = 0U;
     int is_io = 0;
     int is_64bit = 0;
-    int memory_enabled = 0;
-    volatile uint8_t* registers = 0;
-    int ok = 0;
+    int sized = 0;
+    volatile uint8_t* global = 0;
+    volatile uint8_t* full = 0;
+    uint32_t cap;
+    uint32_t cap2;
+    uint32_t ports;
+    uint32_t version;
+    uint32_t port_count;
+    uint64_t required_span;
 
-    if (pci == 0)
+    if (!pci || !controller)
+        return 0;
+    command = pci_read_config16(pci, 0x04U);
+    if (!pci_get_bar(pci, 5U, &bar, &is_io, &is_64bit) ||
+        bar == 0U || is_io || (is_64bit != 0 && is_64bit != 1) ||
+        (bar & (AHCI_ABAR_ALIGNMENT - 1U)) != 0U ||
+        (is_64bit == 0 && bar > UINT32_MAX - AHCI_ABAR_PORT_BASE))
         return 0;
 
-    saved_command = pci_read_config16(pci, 0x04U);
-    if (!ahci_pci_bar_sizing_allowed(saved_command))
-        return 0;
-
-    if (!pci_get_bar_size(pci, 5U, &bar_size) ||
-        !pci_get_bar(pci, 5U, &bar, &is_io, &is_64bit) ||
-        !ahci_pci_abar_valid(bar, bar_size, is_io, is_64bit) ||
-        bar_size < AHCI_ABAR_PROBE_SIZE)
-        return 0;
-
-    if (!pci_enable_memory_space(pci))
-        goto cleanup;
-    memory_enabled = 1;
-
-    registers = (volatile uint8_t*)mmio_map_region(
-        bar, (size_t)AHCI_ABAR_PROBE_SIZE);
-    if (registers == 0)
-        goto cleanup;
-
+    if (ahci_pci_bar_sizing_allowed(command))
     {
-        uint32_t cap = ahci_mmio_read32(registers, AHCI_REG_CAP);
-        uint32_t ghc = ahci_mmio_read32(registers, AHCI_REG_GHC);
-        uint32_t ports = ahci_mmio_read32(registers, AHCI_REG_PI);
-        uint32_t version = ahci_mmio_read32(registers, AHCI_REG_VS);
-        uint32_t port_count = (cap & 0x1FU) + 1U;
-        uint32_t valid_ports = port_count == 32U ? UINT32_MAX :
-                               ((1U << port_count) - 1U);
-
-        if (cap == 0U || cap == UINT32_MAX || ghc == UINT32_MAX ||
-            ports == UINT32_MAX || version == 0U || version == UINT32_MAX ||
-            (ports & ~valid_ports) != 0U ||
-            !ahci_pci_abar_fits_ports(bar_size, cap))
-            goto cleanup;
-
-        /* Register reads only; discovery never writes GHC or port registers. */
-        ok = 1;
+        if (!pci_get_bar_size(pci, 5U, &bar_size) ||
+            !ahci_pci_abar_valid(bar, bar_size, is_io, is_64bit))
+            return 0;
+        sized = 1;
+    }
+    else if (!(command & 0x0002U))
+    {
+        /* Do not resize a live BAR; memory decode may be enabled safely. */
+        if (command & 0x0004U)
+            return 0;
     }
 
-cleanup:
-    if (registers != 0) {
-        if (!mmio_unmap_region((void*)registers,
-                               (size_t)AHCI_ABAR_PROBE_SIZE))
-            ok = 0;
-    }
-    if (memory_enabled || pci_read_config16(pci, 0x04U) != saved_command) {
-        if (!pci_write_config16(pci, 0x04U, saved_command) ||
-            pci_read_config16(pci, 0x04U) != saved_command)
-            ok = 0;
+    if (!(command & 0x0002U) && !pci_enable_memory_space(pci))
+        return 0;
+
+    global = (volatile uint8_t*)mmio_map_region(
+        bar, (size_t)AHCI_ABAR_PORT_BASE);
+    if (!global)
+        goto fail_restore;
+
+    cap = ahci_read32(global, AHCI_REG_CAP);
+    cap2 = ahci_read32(global, AHCI_REG_CAP2);
+    ports = ahci_read32(global, AHCI_REG_PI);
+    version = ahci_read32(global, AHCI_REG_VS);
+    port_count = (cap & 0x1FU) + 1U;
+    required_span = AHCI_PORT_BASE +
+                    (uint64_t)port_count * AHCI_PORT_SIZE;
+
+    if (cap == 0U || cap == UINT32_MAX || cap2 == UINT32_MAX ||
+        ports == UINT32_MAX || version == 0U || version == UINT32_MAX ||
+        port_count == 0U || port_count > AHCI_MAX_PORTS ||
+        (ports & (port_count == 32U ? 0U : ~((1U << port_count) - 1U))) ||
+        required_span > SIZE_MAX ||
+        (sized && bar_size < required_span))
+        goto fail_unmap_global;
+
+    if (!mmio_unmap_region((void*)global, (size_t)AHCI_ABAR_PORT_BASE))
+        return 0;
+    global = 0;
+
+    full = (volatile uint8_t*)mmio_map_region(bar, (size_t)required_span);
+    if (!full)
+        goto fail_restore;
+
+    *controller = (ahci_controller_t){0};
+    controller->pci = pci;
+    controller->registers = full;
+    controller->cap = cap;
+    controller->cap2 = cap2;
+    controller->implemented_ports = ports;
+    controller->port_count = port_count;
+
+    if (!ahci_firmware_handoff(controller))
+        goto fail_unmap_full;
+
+    /*
+     * Without BOHC, an already-enabled bus master has no safe ownership
+     * transfer mechanism. Refuse rather than reset or steal a live HBA.
+     */
+    if (!(cap2 & AHCI_CAP2_BOH) && (command & 0x0004U))
+        goto fail_unmap_full;
+
+    ahci_write32(full, AHCI_REG_GHC,
+                 ahci_read32(full, AHCI_REG_GHC) & ~AHCI_GHC_IE);
+    if (!ahci_stop_all_ports(controller))
+        goto fail_unmap_full;
+
+    if ((pci_read_config16(pci, 0x04U) & 0x0004U) &&
+        !pci_disable_bus_mastering(pci))
+        goto fail_unmap_full;
+
+    if (!ahci_reset_controller(controller))
+        goto fail_unmap_full;
+
+    return 1;
+
+fail_unmap_global:
+    mmio_unmap_region((void*)global, (size_t)AHCI_ABAR_PORT_BASE);
+    global = 0;
+fail_restore:
+    if (!(command & 0x0002U))
+        pci_write_config16(pci, 0x04U, command);
+    return 0;
+fail_unmap_full:
+    if (full)
+        mmio_unmap_region((void*)full, (size_t)required_span);
+    if (!(command & 0x0002U))
+        pci_write_config16(pci, 0x04U, command);
+    return 0;
+}
+
+static int ahci_initialize_controller(ahci_controller_t* controller)
+{
+    uint32_t found = 0U;
+    for (uint32_t i = 0U; i < controller->port_count; ++i)
+    {
+        if (!(controller->implemented_ports & (1U << i)))
+            continue;
+        uint32_t status = ahci_read32(controller->registers,
+            AHCI_PORT_BASE + i * AHCI_PORT_SIZE + AHCI_PORT_SSTS);
+        uint32_t signature = ahci_read32(controller->registers,
+            AHCI_PORT_BASE + i * AHCI_PORT_SIZE + AHCI_PORT_SIG);
+        if ((status & AHCI_SSTS_DET_MASK) != 3U ||
+            (status & AHCI_SSTS_IPM_MASK) != AHCI_SSTS_IPM_ACTIVE ||
+            signature != AHCI_SIG_ATA)
+            continue;
+        if (found >= AHCI_MAX_PORTS)
+            break;
+        if (!ahci_start_port(controller, i, &controller->ports[i]))
+            continue;
+        ++found;
     }
 
-    return ok;
+    if (found == 0U)
+        return 1;
+
+    /* All per-port DMA allocations and engine programming precede PCI BM. */
+    if (!pci_enable_bus_mastering(controller->pci))
+    {
+        for (uint32_t i = 0U; i < controller->port_count; ++i)
+        {
+            ahci_port_t* port = &controller->ports[i];
+            if (port->command_list.virtual_address)
+            {
+                ahci_stop_port(port);
+                ahci_release_port_dma(port);
+            }
+        }
+        return 0;
+    }
+    controller->bus_master_enabled = 1U;
+
+    for (uint32_t i = 0U; i < controller->port_count; ++i)
+    {
+        ahci_port_t* port = &controller->ports[i];
+        if (!port->command_list.virtual_address)
+            continue;
+        port->online = 1U;
+        if (!ahci_identify(port))
+        {
+            port->online = 0U;
+            port->failed = 1U;
+            ahci_stop_port(port);
+            ahci_release_port_dma(port);
+            serial_write("VANTAOS_AHCI_IDENTIFY_REJECTED\n");
+            continue;
+        }
+
+        port->block.sector_count = port->sector_count;
+        port->block.sector_size = AHCI_SECTOR_SIZE;
+        port->block.flags = BLOCK_DEVICE_REMOVABLE;
+        port->block.ops = &ahci_block_ops;
+        port->block.driver_data = port;
+        port->block.parent_device = (device_t*)&controller->pci->core;
+        if (block_device_register_disk(&port->block) != BLOCK_STATUS_OK)
+        {
+            port->online = 0U;
+            port->failed = 1U;
+            ahci_stop_port(port);
+            ahci_release_port_dma(port);
+            serial_write("VANTAOS_AHCI_BLOCK_REGISTER_FAIL\n");
+            continue;
+        }
+        serial_write("VANTAOS_AHCI_PORT_ONLINE\n");
+    }
+    controller->initialized = 1U;
+    return 1;
 }
 
 void ahci_initialize(void)
@@ -111,20 +878,29 @@ void ahci_initialize(void)
     initialized = 1;
 
     int index = -1;
-    int candidate_found = 0;
     while ((index = pci_find_class(AHCI_PCI_CLASS, AHCI_PCI_SUBCLASS,
-                                   AHCI_PCI_PROG_IF, index + 1)) >= 0) {
+                                   AHCI_PCI_PROG_IF, index + 1)) >= 0)
+    {
         const struct pci_device* pci = pci_get_device(index);
-        if (pci == 0)
+        if (!pci || controller_count >=
+            sizeof(controllers) / sizeof(controllers[0]))
             continue;
-        candidate_found = 1;
-        if (ahci_probe_inactive_pci_function(pci)) {
-            serial_write("VANTAOS_AHCI_CONTROLLER_DISCOVERED_READ_ONLY\n");
-        } else {
-            serial_write("VANTAOS_AHCI_CONTROLLER_PROBE_REJECTED\n");
-        }
-    }
 
-    if (!candidate_found)
-        serial_write("VANTAOS_AHCI_CONTROLLER_NOT_FOUND\n");
+        ahci_controller_t* controller = &controllers[controller_count];
+        if (!ahci_prepare_controller(pci, controller))
+        {
+            serial_write("VANTAOS_AHCI_CONTROLLER_REJECTED\n");
+            continue;
+        }
+        if (!ahci_initialize_controller(controller))
+        {
+            serial_write("VANTAOS_AHCI_CONTROLLER_INIT_FAIL\n");
+            mmio_unmap_region((void*)controller->registers,
+                (size_t)(AHCI_PORT_BASE +
+                         controller->port_count * AHCI_PORT_SIZE));
+            continue;
+        }
+        ++controller_count;
+        serial_write("VANTAOS_AHCI_CONTROLLER_READY\n");
+    }
 }

@@ -81,6 +81,8 @@ int main(void)
 
     page.physical_address = 0x100000000ULL;
     page.virtual_address = (void*)(uintptr_t)0x100000000ULL;
+    device.address_bits = 64U;
+    device.dma_mask = UINT64_MAX;
     assert(dma_page_is_valid_for_device(&device, &page));
     assert(!dma_page_is_valid(&page));
 

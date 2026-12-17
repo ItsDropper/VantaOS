@@ -16,9 +16,13 @@ SATA driver and must not be reported as device support.
 - Host regression coverage exercises the normal discovery/restore path, refuses a function with bus mastering already enabled before touching BARs, and verifies cleanup after invalid CAP or GHC register reads.
 - Leaves the entry array unchanged when validation fails.
 
-The helper assumes its caller already owns a device-visible DMA mapping. It does
-not allocate DMA memory, satisfy command-list/FIS/command-table alignment,
-perform cache synchronization, or transfer buffer ownership to the HBA.
+The PRDT builder assumes its caller already owns a device-visible DMA mapping.
+The shared DMA allocator now supports an explicit device address width, base
+alignment, and no-crossing boundary, and the PMM can find a contiguous run
+satisfying those constraints. This provides the allocation primitive for AHCI
+command-list/FIS/table structures, but the AHCI driver does not yet allocate or
+program those structures, perform cache synchronization, or transfer buffer
+ownership to the HBA.
 
 ## Required next stages
 
@@ -26,9 +30,10 @@ perform cache synchronization, or transfer buffer ownership to the HBA.
 2. Implement a reset/enable state machine with bounded waits and fail-closed
    recovery; do not reset an active controller without an explicit ownership
    contract.
-3. Define aligned command-list, received-FIS, command-table, and PRDT allocations
-   using VantaOS's DMA allocator and physical-address contract; the PRDT builder
-   now rejects DMA addresses not aligned to a four-byte boundary.
+3. Integrate the constrained DMA allocator for aligned command-list,
+   received-FIS, command-table, and PRDT allocations. The allocator now
+   enforces device address width, alignment, and boundary constraints; the
+   PRDT builder still independently validates DWORD alignment and entry bounds.
 4. Implement IDENTIFY DEVICE and bounded READ DMA EXT / WRITE DMA EXT commands,
    with command-slot ownership, timeout handling, status/error capture, and
    cache/ordering rules.

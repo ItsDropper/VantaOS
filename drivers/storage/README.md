@@ -4,7 +4,7 @@ The storage subsystem has three layers.
 
 - PCI storage-driver registry: matches PCI class/subclass/programming-interface and optional vendor/device IDs. A probe callback claims a controller only after successful initialization.
 - Block-device registry: uniform sector-based reads, writes, and flushes. It validates request ranges and read-only policy before dispatching hardware-specific operations.
-- DMA page API: zeroed, page-aligned, below-4-GiB coherent pages for controller queues and PRP lists. Each allocation is exactly one physically contiguous page; adjacent allocations are not assumed contiguous.
+- DMA page API: zeroed, physically contiguous pages validated against each device's address width, alignment, and optional no-crossing boundary. The current x86 backend is identity-mapped and coherent, has no IOMMU translation or streaming cache-maintenance API, and defaults to a 32-bit device mask. Each page allocation is independent; adjacent allocations are not assumed contiguous.
 - MMIO region mapper: maps physical BAR ranges into unused pages of the reserved uncached kernel MMIO window, supports non-page-aligned ranges, and tracks exact mappings for safe unmap.
 
 ## Driver rules
@@ -12,11 +12,11 @@ The storage subsystem has three layers.
 1. Register block devices only after the controller is initialized and capacity/sector size are known.
 2. Use mmio_map_region() for controller BARs; never reuse hard-coded virtual addresses or alias APIC/IOAPIC mappings.
 3. Enable PCI bus mastering only after DMA memory and controller state are ready.
-4. Bound every hardware wait and report timeout/completion errors as I/O failures.
+4. Bound every hardware wait using a monotonic deadline when calibrated TSC or delivered timer IRQs provide a clock; retain a bounded fallback when they do not. Report timeout/completion errors as I/O failures.
 5. Validate LBA/count without overflow. Never DMA directly from user pointers.
 6. Keep hardware serialization in drivers; the generic registry lock protects registry metadata only.
 7. Return UNSUPPORTED when flush is unavailable.
-8. Stop DMA before freeing DMA pages; unregister devices before freeing their storage.
+8. Stop DMA before freeing DMA pages; unregister devices before freeing their storage. A device remove callback must mask its interrupt source, release and drain the vector, stop DMA, and prove hardware quiescence. Return failure if any step cannot be verified; the device model quarantines it.
 9. Probe callbacks run without the registry lock and may register block devices.
 
 ## Block-device consumers and selection

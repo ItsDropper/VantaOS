@@ -101,11 +101,13 @@ The goal is to turn emulator-verified platform code into a repeatable, evidence-
 - [ ] Validate PIT, HPET and TSC-deadline selection/calibration with fallback when firmware or CPU capabilities are absent.
 - [ ] Stress timer delivery, preemption and remote wakeups under 1/2/4-vCPU load.
 
-#### M4.3 — DMA and device lifecycle
-- [ ] Formalize device resource ownership, interrupt teardown and safe unbind/rebind.
-- [ ] Add DMA allocation with explicit device address-width, alignment and boundary constraints.
-- [ ] Implement safe firmware handoff, bounded AHCI startup and disposable-image command/readback tests.
-- [ ] Improve NVMe timeout, controller reset and queue recovery behaviour.
+#### M4.3 — DMA and device lifecycle (in progress)
+- [x] Formalize device resource ownership, interrupt teardown and safe unbind/rebind. Device lookups can now atomically acquire lifetime references; remove callbacks must preserve registry-owned state, mask device IRQ sources, drain callbacks, stop DMA, and prove quiescence. Failed or contract-violating teardown quarantines the device and retains its driver association.
+- [x] Add DMA allocation with explicit device address-width, alignment and boundary constraints. The PMM now finds a physically contiguous run satisfying the complete range constraints instead of allocating an arbitrary run and rejecting it afterward.
+- [ ] Implement safe firmware handoff, bounded AHCI startup and disposable-image command/readback tests. AHCI remains read-only discovery and PRDT groundwork; it is not a functional SATA block driver.
+- [x] Improve NVMe timeout, controller reset and queue recovery behaviour. CAP.TO-derived monotonic deadlines replace CPU-speed-dependent polling; recovery disables the controller, waits for RDY=0 before touching DMA queues, then recreates admin and I/O queues. Fault-injected recovery still needs a dedicated QEMU regression.
+
+M4.3 remains open until the AHCI ownership/handoff and disposable-image command path are implemented and tested.
 
 #### M4.4 — First physical hardware validation
 - [ ] Boot non-installing USB media on the documented test machine without changing internal storage.

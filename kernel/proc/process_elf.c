@@ -171,23 +171,29 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
         image_size < sizeof(elf64_header_t) ||
         argc > PROCESS_USER_MAX_ARGS || (argc != 0U && !argv) ||
         !paging_nx_available())
+    {
         serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_01\n");
         return -1;
+    }
 
     size_t argument_lengths[PROCESS_USER_MAX_ARGS] = {0};
     size_t total_argument_bytes = 0U;
     for (uint32_t i = 0; i < argc; i++)
     {
         if (!argv[i] || (i == 0U && argv[i][0] == '\0'))
+        {
             serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_02\n");
-        return -1;
+            return -1;
+        }
         size_t length = 0U;
         while (length <= PROCESS_USER_ARG_BYTES_MAX && argv[i][length])
             length++;
         if (length >= PROCESS_USER_ARG_BYTES_MAX ||
             total_argument_bytes > PROCESS_USER_ARG_BYTES_MAX - (length + 1U))
+        {
             serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_03\n");
-        return -1;
+            return -1;
+        }
         argument_lengths[i] = length;
         total_argument_bytes += length + 1U;
     }
@@ -210,15 +216,19 @@ int process_create_user_elf_args(const char* name, uint32_t parent_pid,
         !range_in_image(header->program_header_offset,
             (uint64_t)header->program_header_count *
                 sizeof(elf64_program_header_t), image_size))
+    {
         serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_04\n");
         return -1;
+    }
 
     /* The caller may release its input as soon as this function returns.
        Keep an immutable kernel-owned copy until the address space is retired. */
     uint8_t* retained_image = (uint8_t*)kmalloc(image_size);
     if (!retained_image)
+    {
         serial_write("VANTAOS_ELF_CREATE_FAIL_STAGE_05\n");
         return -1;
+    }
     for (size_t i = 0U; i < image_size; i++)
         retained_image[i] = bytes[i];
     bytes = retained_image;

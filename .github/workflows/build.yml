@@ -366,7 +366,7 @@ jobs:
 
       - name: Test safe AHCI PCI discovery lifecycle
         run: |
-          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+          gcc -std=c11 -Wall -Wextra -Werror -DAHCI_TEST_DISCOVERY_ONLY -Iinclude \
             scripts/test_ahci_discovery.c drivers/storage/ahci.c \
             -o /tmp/vantaos-ahci-discovery-test
           /tmp/vantaos-ahci-discovery-test

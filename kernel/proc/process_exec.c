@@ -62,9 +62,12 @@ int process_spawn_user_elf_file(const char* path, uint32_t parent_pid,
     if (pid <= 0)
     {
         serial_write("VANTAOS_EXEC_ELF_CREATE_RESULT=");
-        serial_write(pid == 0 ? "0\n" : "-1\n");
+        if (pid == -12)
+            serial_write("-12\n");
+        else
+            serial_write(pid == 0 ? "0\n" : "-1\n");
     }
 #endif
     kfree(image);
-    return pid > 0 ? pid : -8;
+    return pid > 0 ? pid : (pid == -12 ? -12 : -8);
 }

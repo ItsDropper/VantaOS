@@ -69,8 +69,11 @@ UEFI_ASM_SOURCES := $(filter-out arch/x86_64/boot/boot.asm,$(ASM_SOURCES))
 UEFI_OBJECTS := $(patsubst %.asm,$(UEFI_OBJDIR)/%.o,$(UEFI_ASM_SOURCES)) \
                 $(patsubst %.c,$(UEFI_OBJDIR)/%.o,$(C_SOURCES))
 UEFI_DEPFILES := $(UEFI_OBJECTS:.o=.d)
-UEFI_CFLAGS := $(filter-out -fno-pie,$(CFLAGS)) -fpie \
+UEFI_CFLAGS := $(filter-out -DVANTAOS_SELF_TEST,$(filter-out -fno-pie,$(CFLAGS))) -fpie \
                -fno-asynchronous-unwind-tables -fno-unwind-tables
+ifneq ($(VANTAOS_UEFI_SELF_TEST),)
+UEFI_CFLAGS += -DVANTAOS_SELF_TEST
+endif
 UEFI_ASFLAGS := $(ASFLAGS) -D VANTAOS_UEFI_PIE=1
 
 .PHONY: all clean list-sources uefi setup

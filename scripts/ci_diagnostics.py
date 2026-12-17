@@ -1,24 +1,22 @@
 #!/usr/bin/env python3
-"""Turn failed VantaOS Actions logs into evidence-linked diagnostics.
-
-Observed evidence is kept separate from likely causes. Unknown failures stay unknown.
-"""
+"""Turn failed VantaOS Actions logs into evidence-linked diagnostics."""
 from __future__ import annotations
 import argparse
+import html
 import json
 import re
 from pathlib import Path
 
 PATTERNS = [
-    ("kernel-panic", re.compile(r"VANTAOS_PANIC|\\bkernel panic\\b|\\bPANIC:", re.I),
+    ("kernel-panic", re.compile(r"VANTAOS_PANIC|\bkernel panic\b|\bPANIC:", re.I),
      "The guest reported a kernel panic. Inspect the panic frame and preceding kernel trace."),
-    ("kernel-self-test", re.compile(r"VANTAOS_[A-Z0-9_]*_FAIL(?:\\b|$)"),
+    ("kernel-self-test", re.compile(r"VANTAOS_[A-Z0-9_]*_FAIL(?:\b|$)"),
      "A kernel self-test emitted an explicit failure marker. The marker identifies the failing test path."),
     ("missing-assertion", re.compile(r"(Missing required|Missing .* marker|expected marker|did not report|did not complete|neither completed)", re.I),
      "A CI assertion did not observe an expected result. This may indicate a guest regression, timing issue, or test/log-parser defect; inspect the named marker and raw serial output."),
     ("qemu-exit", re.compile(r"(QEMU exited|qemu-system.*(?:exited|terminated)|triple fault|guest has not initialized)", re.I),
      "The emulator exited or the guest failed to reach its expected state. Check QEMU stderr, guest serial output, firmware mode and exit status."),
-    ("compiler-or-linker", re.compile(r"(fatal error:|undefined reference|nasm: error|make: \\*\\*\\*)", re.I),
+    ("compiler-or-linker", re.compile(r"(fatal error:|undefined reference|nasm: error|make: \*\*\*)", re.I),
      "The build toolchain reported a compile, assembly, link or build-system error. The first compiler diagnostic is usually the actionable location."),
     ("runner-or-service", re.compile(r"(The runner.*lost|Runner has received shutdown signal|Rate limit exceeded|API rate limit|Failed to download action|Service unavailable|No space left on device)", re.I),
      "The log contains a runner or hosted-service failure signature. This is not sufficient evidence of a VantaOS code defect."),
@@ -41,8 +39,8 @@ def analyze(log_text, jobs):
     evidence = []
     for category, pattern, explanation in PATTERNS:
         for match in pattern.finditer(log_text):
-            start = max(0, log_text.rfind("\\n", 0, match.start()) + 1)
-            end = log_text.find("\\n", match.end())
+            start = max(0, log_text.rfind("\n", 0, match.start()) + 1)
+            end = log_text.find("\n", match.end())
             if end < 0:
                 end = len(log_text)
             line = log_text[start:end].strip()
@@ -74,8 +72,8 @@ def render(report, run_url=""):
     lines += ["### Diagnosis", report["status"], ""]
     if report["evidence"]:
         for item in report["evidence"]:
-            lines += [f"#### {item['category']}", f"> {item['evidence'].replace('|', chr(92) + '|')}",
-                      item["interpretation"], ""]
+            safe_line = html.escape(item["evidence"]).replace(chr(96), "&#96;")
+            lines += [f"#### {item['category']}", f"> {safe_line}", item["interpretation"], ""]
     else:
         lines += ["No matching signature was found. Raw failed-job logs are required before assigning a cause.", ""]
     lines += [
@@ -85,7 +83,7 @@ def render(report, run_url=""):
         "- If the cause is unclear, preserve it as undetermined rather than guessing.",
         "- Download the vantaos-ci-diagnostics artifact for complete logs and the machine-readable report.",
     ]
-    return "\\n".join(lines) + "\\n"
+    return "\n".join(lines) + "\n"
 
 def main():
     parser = argparse.ArgumentParser()
@@ -97,7 +95,7 @@ def main():
     args = parser.parse_args()
     log_text = args.logs.read_text(errors="replace") if args.logs.exists() else ""
     report = analyze(log_text, load_jobs(args.jobs_json))
-    args.json.write_text(json.dumps(report, indent=2) + "\\n")
+    args.json.write_text(json.dumps(report, indent=2) + "\n")
     markdown = render(report, args.run_url)
     args.summary.write_text(markdown)
     print(markdown)

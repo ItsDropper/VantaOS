@@ -1800,6 +1800,45 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: Test CI diagnostic classifier
+        run: python3 -m unittest discover -s scripts -p 'test_ci_diagnostics.py'
+
+      - name: Generate failure evidence report
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          find . -type f \\( -name '*.log' -o -name '*stderr*' \\) -not -path './.git/*' -print0 |
+            sort -z |
+            while IFS= read -r -d '' file; do
+              printf '\\n===== %s =====\\n' "$file"
+              cat "$file" 2>/dev/null || true
+            done > ci-run-logs.txt
+          printf '{"jobs":[{"name":"build","conclusion":"%s"}]}\\n' "$JOB_STATUS" > ci-jobs.json
+          python3 scripts/ci_diagnostics.py \\
+            --logs ci-run-logs.txt \\
+            --jobs-json ci-jobs.json \\
+            --summary ci-diagnostics.md \\
+            --json ci-diagnostics.json
+          cat ci-diagnostics.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload CI failure evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vantaos-build-diagnostics
+          path: |
+            ci-run-logs.txt
+            ci-jobs.json
+            ci-diagnostics.md
+            ci-diagnostics.json
+            *.log
+            *stderr*
+          if-no-files-found: warn
+          retention-days: 30
+
   refresh-screenshot:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master' && !contains(github.event.head_commit.message, '[skip ci]')
     needs: build

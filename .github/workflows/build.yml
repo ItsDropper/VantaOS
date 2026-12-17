@@ -836,34 +836,66 @@ jobs:
             fi
             sleep 0.1
           done
-          grep -q 'VANTAOS_BOOT_OK' "$log"
-          grep -q 'VANTAOS_E1000_INITIALIZED' "$log"
-          grep -q 'VANTAOS_E1000_TX_SELFTEST_OK' "$log"
-          python3 scripts/test_e1000_network.py || {
-            cat "$log" qemu-e1000-stderr.log
-            exit 1
+          require_marker() {
+            local marker="$1"
+            local count
+            count=$(grep -cF "$marker" "$log" 2>/dev/null || true)
+            if [ "$count" -lt 1 ]; then
+              echo "E1000 assertion failed: expected marker '$marker' (found $count)."
+              echo "Guest serial log:"
+              cat "$log" 2>/dev/null || true
+              echo "QEMU stderr:"
+              cat qemu-e1000-stderr.log 2>/dev/null || true
+              return 1
+            fi
           }
+          require_exactly_one_marker() {
+            local marker="$1"
+            local count
+            count=$(grep -cF "$marker" "$log" 2>/dev/null || true)
+            if [ "$count" -ne 1 ]; then
+              echo "E1000 assertion failed: expected exactly one '$marker' (found $count)."
+              echo "Guest serial log:"
+              cat "$log" 2>/dev/null || true
+              echo "QEMU stderr:"
+              cat qemu-e1000-stderr.log 2>/dev/null || true
+              return 1
+            fi
+          }
+          require_marker 'VANTAOS_BOOT_OK'
+          require_marker 'VANTAOS_E1000_INITIALIZED'
+          require_marker 'VANTAOS_E1000_TX_SELFTEST_OK'
+          echo "Running host Ethernet/ARP/ICMP/UDP integration traffic."
+          python3 -u scripts/test_e1000_network.py || {
+            status=$?
+            echo "E1000 host integration failed with exit code $status."
+            echo "Guest serial log:"
+            cat "$log" 2>/dev/null || true
+            echo "QEMU stderr:"
+            cat qemu-e1000-stderr.log 2>/dev/null || true
+            exit "$status"
+          }
+          echo "Host integration completed; waiting for guest UDP self-test marker."
           for attempt in $(seq 1 100); do
-            grep -q 'VANTAOS_UDP_RX_SELFTEST_OK' "$log" && break
+            grep -qF 'VANTAOS_UDP_RX_SELFTEST_OK' "$log" && break
             sleep 0.1
           done
-          grep -q 'VANTAOS_UDP_RX_SELFTEST_OK' "$log"
-          test "$(grep -c 'VANTAOS_UDP_RX_SELFTEST_OK' "$log")" -eq 1
+          require_marker 'VANTAOS_UDP_RX_SELFTEST_OK'
+          require_exactly_one_marker 'VANTAOS_UDP_RX_SELFTEST_OK'
+          echo "Waiting for E1000 raw-frame RX self-test marker."
           for attempt in $(seq 1 100); do
-            if grep -q 'VANTAOS_E1000_RX_SELFTEST_OK' "$log" 2>/dev/null; then break; fi
+            if grep -qF 'VANTAOS_E1000_RX_SELFTEST_OK' "$log" 2>/dev/null; then break; fi
             if ! kill -0 "$qemu_pid" 2>/dev/null; then
               echo "QEMU exited before the E1000 receive test completed."
-              cat "$log" qemu-e1000-stderr.log
+              cat "$log" qemu-e1000-stderr.log 2>/dev/null || true
               exit 1
             fi
             sleep 0.1
           done
-          if ! grep -q 'VANTAOS_E1000_RX_SELFTEST_OK' "$log" ||
-             ! grep -q 'VANTAOS_ARP_REPLY_OK' "$log" ||
-             ! grep -q 'VANTAOS_ICMP_ECHO_REPLY_OK' "$log"; then
-            cat "$log" qemu-e1000-stderr.log
-            exit 1
-          fi
+          require_marker 'VANTAOS_E1000_RX_SELFTEST_OK'
+          require_marker 'VANTAOS_ARP_REPLY_OK'
+          require_marker 'VANTAOS_ICMP_ECHO_REPLY_OK'
+          echo "E1000 QEMU network integration passed."
 
 
       - name: Modern-only VirtIO PCI Ethernet end-to-end test

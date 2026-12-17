@@ -34,28 +34,42 @@ int main(void)
         .physical_address = 0x1000U,
         .size = 4096U
     };
-    dma_device_t device = { .dma_mask = 0x1FFFU, .alignment = 4096U };
+    dma_device_t device = {
+        .dma_mask = 0x1FFFU, .address_bits = 13U, .alignment = 4096U
+    };
 
     assert(dma_page_is_valid_for_device(&device, &page));
+    device.address_bits = 0U;
     device.dma_mask = 0x1FFEU;
     assert(!dma_page_is_valid_for_device(&device, &page));
     device.dma_mask = 0x0FFFU;
     assert(!dma_page_is_valid_for_device(&device, &page));
     device.dma_mask = UINT64_MAX;
+    device.address_bits = 64U;
     assert(dma_page_is_valid_for_device(&device, &page));
     assert(dma_page_is_valid(&page));
     assert(dma_device_constraints_valid(&device, 4096U));
     assert(dma_range_is_valid_for_device(&device, 0x1000U, 4096U));
     assert(!dma_range_is_valid_for_device(&device, 0x1001U, 4096U));
+    device.address_bits = 32U;
+    device.dma_mask = 0xFFFFFFFFULL;
     device.alignment = 8192U;
     assert(!dma_range_is_valid_for_device(&device, 0x1000U, 4096U));
     assert(dma_range_is_valid_for_device(&device, 0x2000U, 4096U));
+    device.address_bits = 32U;
+    device.dma_mask = 0xFFFFFFFFULL;
     device.alignment = 4096U;
     device.boundary = 0x10000U;
     assert(dma_range_is_valid_for_device(&device, 0xF000U, 4096U));
     assert(!dma_range_is_valid_for_device(&device, 0xF000U, 8192U));
     assert(!dma_range_is_valid_for_device(&device, 0xF800U, 4096U));
     device.boundary = 0U;
+    device.address_bits = 65U;
+    assert(!dma_device_constraints_valid(&device, 4096U));
+    device.address_bits = 32U;
+    device.dma_mask = 0xFFFFU;
+    assert(!dma_device_constraints_valid(&device, 4096U));
+    device.dma_mask = 0xFFFFFFFFULL;
 
     page.physical_address = 0x1001U;
     page.virtual_address = (void*)(uintptr_t)0x1001U;

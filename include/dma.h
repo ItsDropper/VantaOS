@@ -12,11 +12,10 @@
 #include <stddef.h>
 
 /*
- * The current x86 DMA backend is identity-mapped and coherent. Physical
- * memory is currently managed below 4 GiB; dma_mask expresses the device's
- * inclusive address limit so controllers with narrower masks are supported.
- * This interface deliberately does not claim IOMMU translation or streaming
- * cache-maintenance support.
+ * The current x86 DMA backend is identity-mapped and coherent. Each device
+ * declares its address width (or legacy inclusive dma_mask), alignment and
+ * optional no-crossing boundary. This interface does not claim IOMMU
+ * translation or streaming cache-maintenance support.
  */
 /*
  * DMA constraints describe addresses as observed by the device, not CPU
@@ -26,6 +25,7 @@
 typedef struct
 {
     uint64_t dma_mask;
+    uint8_t address_bits; /* 1..64; zero uses the explicit dma_mask. */
     size_t alignment;
     size_t boundary;
 } dma_device_t;

@@ -19,6 +19,17 @@ static int dma_is_power_of_two(size_t value)
     return value != 0U && (value & (value - 1U)) == 0U;
 }
 
+static uint64_t dma_device_address_mask(const dma_device_t* device)
+{
+    if (!device || device->address_bits == 0U)
+        return device ? device->dma_mask : DMA_DEFAULT_MASK;
+    if (device->address_bits > 64U)
+        return 0U;
+    if (device->address_bits == 64U)
+        return UINT64_MAX;
+    return (1ULL << device->address_bits) - 1ULL;
+}
+
 static size_t dma_device_alignment(const dma_device_t* device)
 {
     size_t alignment = device ? device->alignment : 0U;
@@ -34,8 +45,13 @@ int dma_device_constraints_valid(const dma_device_t* device, size_t size)
 {
     size_t alignment = dma_device_alignment(device);
     size_t boundary = dma_device_boundary(device);
+    uint64_t mask = dma_device_address_mask(device);
 
-    if (size == 0U || alignment < DMA_PAGE_SIZE ||
+    if ((device && device->address_bits > 64U) ||
+        (device && device->address_bits != 0U &&
+         device->dma_mask != 0U && device->dma_mask != mask) ||
+        (mask < DMA_PAGE_SIZE - 1U) ||
+        size == 0U || alignment < DMA_PAGE_SIZE ||
         (alignment & (DMA_PAGE_SIZE - 1U)) != 0U ||
         !dma_is_power_of_two(alignment))
         return 0;
@@ -50,7 +66,7 @@ int dma_device_constraints_valid(const dma_device_t* device, size_t size)
 int dma_range_is_valid_for_device(const dma_device_t* device,
                                   uint64_t physical_address, size_t size)
 {
-    uint64_t mask = device ? device->dma_mask : DMA_DEFAULT_MASK;
+    uint64_t mask = dma_device_address_mask(device);
     size_t alignment = dma_device_alignment(device);
     size_t boundary = dma_device_boundary(device);
 
@@ -70,7 +86,7 @@ int dma_range_is_valid_for_device(const dma_device_t* device,
 
 static uint64_t dma_limit_exclusive(const dma_device_t* device)
 {
-    uint64_t mask = device ? device->dma_mask : DMA_DEFAULT_MASK;
+    uint64_t mask = dma_device_address_mask(device);
 
     /* The PMM direct map exposes RAM frames up to its CPU-safe ceiling. */
     if (mask >= DMA_PHYSICAL_LIMIT - 1U)

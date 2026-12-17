@@ -142,6 +142,7 @@ static uint8_t driver_registered;
 /* Current x86 DMA backend is identity-mapped and capped below 4 GiB. */
 static const dma_device_t nvme_dma_device = {
     .dma_mask = 0xFFFFFFFFULL,
+    .address_bits = 32U,
     .alignment = NVME_PAGE_SIZE,
     .boundary = 0U
 };

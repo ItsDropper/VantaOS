@@ -134,6 +134,7 @@ typedef struct
 typedef struct
 {
     ahci_fis_h2d_t command_fis;
+    uint8_t fis_reserved[44];
     uint8_t atapi_command[16];
     uint8_t reserved[48];
     ahci_prdt_hw_t prdt[1];
@@ -286,7 +287,7 @@ static int ahci_firmware_handoff(ahci_controller_t* controller)
 
     uint32_t bohc = ahci_read32(controller->registers, AHCI_REG_BOHC);
     ahci_write32(controller->registers, AHCI_REG_BOHC,
-                 bohc | AHCI_BOHC_OOS);
+                 (bohc & (1U << 2)) | AHCI_BOHC_OOS);
 
     uint64_t start = timer_get_monotonic_ms();
     uint64_t last = start;
@@ -580,11 +581,6 @@ static int ahci_identify(ahci_port_t* port)
             (uint32_t)identify[117] | ((uint32_t)identify[118] << 16);
         if (words_per_sector != 256U)
             return 0;
-    }
-    else if ((sector_info & 0xC000U) == 0x4000U &&
-             (sector_info & (1U << 13)))
-    {
-        return 0;
     }
 
     port->sector_count = sectors;
@@ -887,7 +883,15 @@ void ahci_initialize(void)
             continue;
 
         ahci_controller_t* controller = &controllers[controller_count];
-        if (!ahci_prepare_controller(pci, controller))
+        int prepared = ahci_prepare_controller(pci, controller);
+#ifdef AHCI_TEST_DISCOVERY_ONLY
+        if (prepared == 2)
+        {
+            serial_write("VANTAOS_AHCI_CONTROLLER_DISCOVERED_READ_ONLY\n");
+            continue;
+        }
+#endif
+        if (!prepared)
         {
             serial_write("VANTAOS_AHCI_CONTROLLER_REJECTED\n");
             continue;

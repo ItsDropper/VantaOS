@@ -15,6 +15,7 @@
 #include "serial.h"
 #include "spinlock.h"
 #include "storage_driver.h"
+#include "timer.h"
 
 #include <stdint.h>
 #include <stddef.h>
@@ -28,6 +29,7 @@
 #define NVME_PAGE_SIZE 4096U
 #define NVME_REGISTERS_SIZE 4096U
 #define NVME_WAIT_LIMIT 10000000U
+#define NVME_DEFAULT_TIMEOUT_MS 5000U
 #define NVME_CSTS_RDY 0x01U
 #define NVME_CSTS_CFS 0x02U
 #define NVME_CC_EN 0x01U
@@ -104,6 +106,7 @@ typedef struct {
     uint32_t namespace_count;
     uint32_t controller_index;
     uint32_t max_transfer_pages;
+    uint32_t timeout_ms;
     uint16_t queue_depth;
     uint64_t direct_dma_commands;
     uint64_t bounce_dma_commands;
@@ -133,6 +136,13 @@ static nvme_namespace_t namespaces[NVME_MAX_NAMESPACES];
 static uint32_t controller_count;
 static uint32_t namespace_count;
 static uint8_t driver_registered;
+
+/* Current x86 DMA backend is identity-mapped and capped below 4 GiB. */
+static const dma_device_t nvme_dma_device = {
+    .dma_mask = 0xFFFFFFFFULL,
+    .alignment = NVME_PAGE_SIZE,
+    .boundary = 0U
+};
 
 static void nvme_restore_pci_command(const struct pci_device* pci,
                                         uint16_t saved_command)
@@ -183,16 +193,16 @@ static int wait_ready(nvme_controller_t* c, int ready)
 
 static int allocate_controller_memory(nvme_controller_t* c)
 {
-    if (!dma_alloc_page(&c->admin_submission)) return 0;
-    if (!dma_alloc_page(&c->admin_completion)) return 0;
-    if (!dma_alloc_page(&c->io_submission)) return 0;
-    if (!dma_alloc_page(&c->io_completion)) return 0;
-    if (!dma_alloc_page(&c->identify)) return 0;
+    if (!dma_alloc_page_for_device(&nvme_dma_device, &c->admin_submission)) return 0;
+    if (!dma_alloc_page_for_device(&nvme_dma_device, &c->admin_completion)) return 0;
+    if (!dma_alloc_page_for_device(&nvme_dma_device, &c->io_submission)) return 0;
+    if (!dma_alloc_page_for_device(&nvme_dma_device, &c->io_completion)) return 0;
+    if (!dma_alloc_page_for_device(&nvme_dma_device, &c->identify)) return 0;
     for (uint32_t slot = 0; slot < NVME_IO_SLOTS; ++slot) {
         nvme_io_slot_t* io = &c->io_slots[slot];
-        if (!dma_alloc_page(&io->prp_list)) return 0;
+        if (!dma_alloc_page_for_device(&nvme_dma_device, &io->prp_list)) return 0;
         for (uint32_t page = 0; page < NVME_MAX_TRANSFER_PAGES; ++page)
-            if (!dma_alloc_page(&io->pages[page])) return 0;
+            if (!dma_alloc_page_for_device(&nvme_dma_device, &io->pages[page])) return 0;
     }
     c->max_transfer_pages = NVME_MAX_TRANSFER_PAGES;
     return 1;

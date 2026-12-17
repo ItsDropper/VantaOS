@@ -93,12 +93,8 @@ static int dma_page_is_well_formed(const dma_page_t* page)
 int dma_page_is_valid_for_device(const dma_device_t* device,
                                  const dma_page_t* page)
 {
-    uint64_t mask;
     if (!dma_page_is_well_formed(page))
         return 0;
-
-    mask = device ? device->dma_mask : DMA_DEFAULT_MASK;
-    (void)mask;
     return dma_range_is_valid_for_device(device, page->physical_address,
                                          DMA_PAGE_SIZE);
 }
@@ -126,8 +122,9 @@ int dma_alloc_page_for_device(const dma_device_t* device, dma_page_t* page)
     limit = dma_limit_exclusive(device);
     if (limit == 0U)
         return 0;
-    memory = pmm_alloc_block_below(limit);
-    if (!memory)
+    if (!pmm_alloc_contiguous_blocks_constrained(
+            1U, limit, dma_device_alignment(device),
+            dma_device_boundary(device), &memory) || !memory)
         return 0;
 
     physical = paging_virtual_to_physical((uintptr_t)memory, DMA_PAGE_SIZE);

@@ -63,6 +63,18 @@ int main(void)
     assert(dma_range_is_valid_for_device(&device, 0xF000U, 4096U));
     assert(!dma_range_is_valid_for_device(&device, 0xF000U, 8192U));
     assert(!dma_range_is_valid_for_device(&device, 0xF800U, 4096U));
+    device.boundary = 0x2000U;
+    assert(dma_range_is_valid_for_device(&device, 0x2000U, 8192U));
+    assert(!dma_range_is_valid_for_device(&device, 0x1000U, 8192U));
+    device.address_bits = 64U;
+    device.dma_mask = UINT64_MAX;
+    device.boundary = 0U;
+    assert(dma_range_is_valid_for_device(&device,
+        UINT64_MAX - 4095U, 4096U));
+    assert(!dma_range_is_valid_for_device(&device,
+        UINT64_MAX - 4095U, 8192U));
+    device.address_bits = 32U;
+    device.dma_mask = 0xFFFFFFFFULL;
     device.boundary = 0U;
     device.address_bits = 65U;
     assert(!dma_device_constraints_valid(&device, 4096U));

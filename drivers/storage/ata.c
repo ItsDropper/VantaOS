@@ -139,7 +139,7 @@ static int ata_wait_command_complete(const ata_channel_t* channel)
          * A PIO data request is not command completion. In particular,
          * do not issue FLUSH CACHE while the final WRITE PIO DRQ is active.
          */
-        if (status & ATA_STATUS_DRQ)
+        if (!ata_status_command_complete(status))
             continue;
 
         last_status = status;

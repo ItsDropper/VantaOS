@@ -1524,10 +1524,22 @@ jobs:
           # The nested Settings ELF may be legitimately skipped at 256 MiB
           # when the bounded process loader returns -ENOMEM. Require its full
           # storage round-trip on the 512 MiB run instead.
-          grep -q '^VANTAOS_SETTINGS_STORAGE_OK' boot-512m-2cpu.log
-          grep -q '^VANTAOS_FAT32_REBOOT_PERSIST_OK' boot-512m-2cpu.log
-          grep -q 'VANTAOS_SETTINGS_PERSIST_OK' boot-512m-2cpu.log
-          grep -q 'VANTAOS_DESKTOP_THEME_CONFIG_OK' boot-512m-2cpu.log
+          if ! grep -q '^VANTAOS_SETTINGS_STORAGE_OK' boot-512m-2cpu.log; then
+            echo "Settings storage self-test did not complete on the 512 MiB boot."
+            grep -E '^VANTAOS_USER_NESTED|^VANTAOS_SETTINGS|^VANTAOS_USER_CHILD' \
+              boot-512m-2cpu.log || true
+            cat boot-512m-2cpu.log
+            exit 1
+          fi
+          for marker in VANTAOS_FAT32_REBOOT_PERSIST_OK VANTAOS_SETTINGS_PERSIST_OK VANTAOS_DESKTOP_THEME_CONFIG_OK; do
+            if ! grep -q "$marker" boot-512m-2cpu.log; then
+              echo "Missing persistence marker: $marker"
+              grep -E '^VANTAOS_USER_NESTED|^VANTAOS_SETTINGS|^VANTAOS_USER_CHILD' \
+                boot-512m-2cpu.log || true
+              cat boot-512m-2cpu.log
+              exit 1
+            fi
+          done
 
       - name: Build the UEFI boot manager and EFI system image
         if: steps.scope.outputs.full == '1'

@@ -848,7 +848,8 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
 
         port->block.sector_count = port->sector_count;
         port->block.sector_size = AHCI_SECTOR_SIZE;
-        port->block.flags = BLOCK_DEVICE_REMOVABLE;
+        port->block.flags = BLOCK_DEVICE_REMOVABLE |
+                            BLOCK_DEVICE_TRANSPORT_AHCI;
         port->block.ops = &ahci_block_ops;
         port->block.driver_data = port;
         port->block.parent_device = (device_t*)&controller->pci->core;

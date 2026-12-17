@@ -9,10 +9,10 @@
 
 #include <stdint.h>
 
-#define NVME_TIMEOUT_DEFAULT_MS 5000U
+#define NVME_TIMEOUT_DEFAULT_MS 500U
 #define NVME_TIMEOUT_CAP_UNIT_MS 500U
 
-/* CAP.TO is expressed in 500 ms units; zero uses a conservative default. */
+/* CAP.TO bounds CSTS.RDY transitions in 500 ms units; zero maps to one unit. */
 static inline uint32_t nvme_timeout_ms_from_cap(uint64_t cap)
 {
     uint32_t units = (uint32_t)((cap >> 24U) & 0xFFU);

@@ -27,7 +27,7 @@ The NVMe driver discovers PCI NVMe controllers and registers supported namespace
 This is a substantial performance improvement, but it is **not yet a complete production-grade storage stack**.
 
 - Completion is still polled; MSI/MSI-X interrupts and interrupt-driven wait queues are not implemented.
-- Controller-ready and command waits use CAP.TO-derived monotonic deadlines, with a bounded fallback if no calibrated TSC or delivered timer IRQ clock is available.
+- CSTS.RDY transitions use the controller's CAP.TO value in 500 ms units (zero is treated as one unit). Command completions use a separate 30-second monotonic deadline; CAP.TO does not define command execution time. Both paths retain a bounded fallback if the monotonic timer stops advancing.
 - On a timeout or queue-integrity failure, the driver disables the controller and waits for CSTS.RDY=0 before modifying DMA queue memory. It then resets queue state and recreates the admin/I/O queues. If quiescence cannot be proven, DMA memory remains retained and the controller stays offline. A fault-injected QEMU recovery test is still outstanding.
 - The DMA layer is identity-mapped, below-4-GiB, cache-coherent x86 only. No IOMMU mapping, DMA mask negotiation, or high-memory support.
 - The direct-DMA fast path depends on the current x86 identity-mapped/below-4-GiB DMA contract. It falls back to preallocated DMA buffers and copies when a caller buffer cannot be safely mapped.

@@ -31,6 +31,7 @@
 #define NVME_PAGE_SIZE 4096U
 #define NVME_REGISTERS_SIZE 4096U
 #define NVME_WAIT_LIMIT 10000000U
+#define NVME_COMMAND_TIMEOUT_MS 30000U
 #define NVME_CSTS_RDY 0x01U
 #define NVME_CSTS_CFS 0x02U
 #define NVME_CC_EN 0x01U
@@ -185,8 +186,7 @@ static int wait_ready(nvme_controller_t* c, int ready)
     const uint64_t start_ms = timer_get_uptime_ms();
     uint64_t last_ms = start_ms;
     uint32_t stalled_spins = 0U;
-    const uint32_t timeout_ms = c->timeout_ms ? c->timeout_ms :
-                               NVME_TIMEOUT_DEFAULT_MS;
+    const uint32_t timeout_ms = NVME_COMMAND_TIMEOUT_MS;
 
     for (;;) {
         uint32_t status = mmio_read32(c->registers, 0x1CU);

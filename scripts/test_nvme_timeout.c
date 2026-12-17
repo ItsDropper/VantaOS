@@ -11,7 +11,7 @@
 
 int main(void)
 {
-    assert(nvme_timeout_ms_from_cap(0U) == 5000U);
+    assert(nvme_timeout_ms_from_cap(0U) == 500U);
     assert(nvme_timeout_ms_from_cap(1ULL << 24U) == 500U);
     assert(nvme_timeout_ms_from_cap(10ULL << 24U) == 5000U);
     assert(nvme_timeout_ms_from_cap(255ULL << 24U) == 127500U);

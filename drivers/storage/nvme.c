@@ -186,7 +186,8 @@ static int wait_ready(nvme_controller_t* c, int ready)
     const uint64_t start_ms = timer_get_uptime_ms();
     uint64_t last_ms = start_ms;
     uint32_t stalled_spins = 0U;
-    const uint32_t timeout_ms = NVME_COMMAND_TIMEOUT_MS;
+    const uint32_t timeout_ms = c->timeout_ms ? c->timeout_ms :
+                               NVME_TIMEOUT_DEFAULT_MS;
 
     for (;;) {
         uint32_t status = mmio_read32(c->registers, 0x1CU);
@@ -280,8 +281,7 @@ static int wait_completion(nvme_controller_t* c, int admin,
     const uint64_t start_ms = timer_get_uptime_ms();
     uint64_t last_ms = start_ms;
     uint32_t stalled_spins = 0U;
-    const uint32_t timeout_ms = c->timeout_ms ? c->timeout_ms :
-                               NVME_TIMEOUT_DEFAULT_MS;
+    const uint32_t timeout_ms = NVME_COMMAND_TIMEOUT_MS;
     for (;;) {
         if (nvme_wait_deadline_expired(start_ms, timeout_ms,
                                        &last_ms, &stalled_spins))
@@ -581,8 +581,7 @@ static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
     const uint64_t start_ms = timer_get_uptime_ms();
     uint64_t last_ms = start_ms;
     uint32_t stalled_spins = 0U;
-    const uint32_t timeout_ms = c->timeout_ms ? c->timeout_ms :
-                               NVME_TIMEOUT_DEFAULT_MS;
+    const uint32_t timeout_ms = NVME_COMMAND_TIMEOUT_MS;
     volatile nvme_completion_t* queue =
         (volatile nvme_completion_t*)c->io_completion.virtual_address;
 

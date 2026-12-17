@@ -350,14 +350,26 @@ int main(int argc, char** argv)
      * attempts so completed processes can release their address spaces and
      * retained ELF backing before the Settings persistence probe is skipped.
      */
+    static const char nested_begin[] =
+        "VANTAOS_USER_NESTED_SPAWN_BEGIN\\n";
+    (void)vanta_write(nested_begin, sizeof(nested_begin) - 1U);
     for (unsigned int attempt = 0U; attempt < 256U; ++attempt)
     {
         settings_pid = vanta_spawn(
             "/SYSTEM/SETTINGS.ELF", settings_args, 2U);
+        if (attempt == 0U)
+        {
+            static const char first_return[] =
+                "VANTAOS_USER_NESTED_SPAWN_FIRST_RETURN\\n";
+            (void)vanta_write(first_return, sizeof(first_return) - 1U);
+        }
         if (settings_pid != -12)
             break;
         (void)vanta_yield();
     }
+    static const char nested_returned[] =
+        "VANTAOS_USER_NESTED_SPAWN_LOOP_RETURNED\\n";
+    (void)vanta_write(nested_returned, sizeof(nested_returned) - 1U);
     if (settings_pid == -12)
     {
         /*

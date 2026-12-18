@@ -621,7 +621,8 @@ static int ahci_issue_command(ahci_port_t* port, uint8_t command,
         (ahci_command_table_t*)port->command_table.virtual_address;
     uint32_t bit = 1U << AHCI_COMMAND_SLOT;
 
-    if (!port->online || port->failed || data_bytes > AHCI_SECTOR_SIZE ||
+    if (!port->online || port->failed ||
+        data_bytes > port->data.size ||
         (data_bytes != 0U && !dma_page_is_valid_for_device(
             &ahci_dma_device, &port->data)))
         return 0;
@@ -638,11 +639,15 @@ static int ahci_issue_command(ahci_port_t* port, uint8_t command,
                        ahci_port_read(port, AHCI_PORT_TFD));
         return 0;
     }
-    serial_write("VANTAOS_AHCI_IDENTIFY_PRECOMMAND_READY\n");
+#ifdef AHCI_VERBOSE_DIAGNOSTICS
+    serial_write("VANTAOS_AHCI_COMMAND_PRECOMMAND_READY\n");
+#endif
 
     memset(&headers[AHCI_COMMAND_SLOT], 0, sizeof(headers[0]));
     memset(table, 0, sizeof(*table));
+#ifdef AHCI_VERBOSE_DIAGNOSTICS
     serial_write("VANTAOS_AHCI_COMMAND_MEMORY_CLEARED\n");
+#endif
     headers[AHCI_COMMAND_SLOT].flags = (uint16_t)(5U | (write ? (1U << 6) : 0U));
     headers[AHCI_COMMAND_SLOT].prdt_length = data_bytes ? 1U : 0U;
     headers[AHCI_COMMAND_SLOT].table_base_low =
@@ -679,6 +684,7 @@ static int ahci_issue_command(ahci_port_t* port, uint8_t command,
     ahci_port_write(port, AHCI_PORT_SERR, UINT32_MAX);
     __atomic_thread_fence(__ATOMIC_RELEASE);
     ahci_port_write(port, AHCI_PORT_CI, bit);
+#ifdef AHCI_VERBOSE_DIAGNOSTICS
     serial_write("VANTAOS_AHCI_COMMAND_DOORBELL_WRITTEN\n");
     ahci_log_hex32("VANTAOS_AHCI_COMMAND_CI_AFTER_DOORBELL=",
                    ahci_port_read(port, AHCI_PORT_CI));
@@ -696,6 +702,7 @@ static int ahci_issue_command(ahci_port_t* port, uint8_t command,
                    headers[AHCI_COMMAND_SLOT].table_base_low);
     ahci_log_hex32("VANTAOS_AHCI_COMMAND_DATA=",
                    (uint32_t)port->data.physical_address);
+#endif
 
     uint64_t start = timer_get_monotonic_ms();
     uint64_t last = start;
@@ -824,16 +831,31 @@ static block_status_t ahci_block_read(block_device_t* device, uint64_t lba,
 
     uint64_t flags = spinlock_lock_irqsave(&port->io_lock);
     uint8_t* output = (uint8_t*)buffer;
-    for (uint32_t i = 0U; i < count; ++i)
+    uint32_t max_sectors = (uint32_t)(port->data.size / AHCI_SECTOR_SIZE);
+    if (max_sectors == 0U)
     {
-        if (!ahci_issue_command(port, ATA_CMD_READ_DMA_EXT, lba + i,
-                                1U, 0, AHCI_SECTOR_SIZE))
+        spinlock_unlock_irqrestore(&port->io_lock, flags);
+        return BLOCK_STATUS_IO_ERROR;
+    }
+
+    /* Use the complete page-sized DMA buffer per command where possible. */
+    uint32_t completed = 0U;
+    while (completed < count)
+    {
+        uint32_t batch = count - completed;
+        if (batch > max_sectors)
+            batch = max_sectors;
+        uint32_t bytes = batch * AHCI_SECTOR_SIZE;
+        if (!ahci_issue_command(port, ATA_CMD_READ_DMA_EXT,
+                                lba + completed, (uint16_t)batch,
+                                0, bytes))
         {
             spinlock_unlock_irqrestore(&port->io_lock, flags);
             return port->failed ? BLOCK_STATUS_IO_ERROR : BLOCK_STATUS_TIMEOUT;
         }
-        memcpy(output + (size_t)i * AHCI_SECTOR_SIZE,
-               port->data.virtual_address, AHCI_SECTOR_SIZE);
+        memcpy(output + (size_t)completed * AHCI_SECTOR_SIZE,
+               port->data.virtual_address, bytes);
+        completed += batch;
     }
     spinlock_unlock_irqrestore(&port->io_lock, flags);
     return BLOCK_STATUS_OK;
@@ -853,17 +875,31 @@ static block_status_t ahci_block_write(block_device_t* device, uint64_t lba,
 
     uint64_t flags = spinlock_lock_irqsave(&port->io_lock);
     const uint8_t* input = (const uint8_t*)buffer;
-    for (uint32_t i = 0U; i < count; ++i)
+    uint32_t max_sectors = (uint32_t)(port->data.size / AHCI_SECTOR_SIZE);
+    if (max_sectors == 0U)
     {
+        spinlock_unlock_irqrestore(&port->io_lock, flags);
+        return BLOCK_STATUS_IO_ERROR;
+    }
+
+    uint32_t completed = 0U;
+    while (completed < count)
+    {
+        uint32_t batch = count - completed;
+        if (batch > max_sectors)
+            batch = max_sectors;
+        uint32_t bytes = batch * AHCI_SECTOR_SIZE;
         memcpy(port->data.virtual_address,
-               input + (size_t)i * AHCI_SECTOR_SIZE, AHCI_SECTOR_SIZE);
+               input + (size_t)completed * AHCI_SECTOR_SIZE, bytes);
         __atomic_thread_fence(__ATOMIC_RELEASE);
-        if (!ahci_issue_command(port, ATA_CMD_WRITE_DMA_EXT, lba + i,
-                                1U, 1, AHCI_SECTOR_SIZE))
+        if (!ahci_issue_command(port, ATA_CMD_WRITE_DMA_EXT,
+                                lba + completed, (uint16_t)batch,
+                                1, bytes))
         {
             spinlock_unlock_irqrestore(&port->io_lock, flags);
             return port->failed ? BLOCK_STATUS_IO_ERROR : BLOCK_STATUS_TIMEOUT;
         }
+        completed += batch;
     }
     spinlock_unlock_irqrestore(&port->io_lock, flags);
     return BLOCK_STATUS_OK;

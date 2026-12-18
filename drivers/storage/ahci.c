@@ -684,7 +684,9 @@ static int ahci_prepare_controller(const struct pci_device* pci,
     int is_64bit = 0;
     int sized = 0;
     volatile uint8_t* global = 0;
+ #ifndef AHCI_TEST_DISCOVERY_ONLY
     volatile uint8_t* full = 0;
+#endif
     uint32_t cap;
     uint32_t cap2;
     uint32_t ghc;
@@ -749,6 +751,13 @@ static int ahci_prepare_controller(const struct pci_device* pci,
     }
     global = 0;
 
+#ifdef AHCI_TEST_DISCOVERY_ONLY
+    if (!(command & 0x0002U) &&
+        (!pci_write_config16(pci, 0x04U, command) ||
+         pci_read_config16(pci, 0x04U) != command))
+        return 0;
+    return 2;
+#else
     full = (volatile uint8_t*)mmio_map_region(bar, (size_t)required_span);
     if (!full)
         goto fail_restore;

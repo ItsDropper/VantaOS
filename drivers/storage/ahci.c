@@ -433,8 +433,11 @@ static int ahci_start_port(ahci_controller_t* controller, uint32_t number,
     if (!ahci_wait_port(port, AHCI_PORT_CMD, AHCI_PCMD_CR,
                         AHCI_PCMD_CR, 1000U))
     {
-        ahci_stop_port(port);
-        ahci_release_port_dma(port);
+        port->failed = 1U;
+        if (ahci_stop_port(port))
+            ahci_release_port_dma(port);
+        else
+            serial_write("VANTAOS_AHCI_DMA_RETAINED_PORT_START_FAIL\n");
         return 0;
     }
     return 1;
@@ -569,11 +572,10 @@ static int ahci_identify(ahci_port_t* port)
                        ((uint64_t)identify[102] << 32) |
                        ((uint64_t)identify[103] << 48);
     uint16_t command_set_83 = identify[83];
-    uint16_t command_set_84 = identify[84];
     uint16_t sector_info = identify[106];
 
     /* Require LBA48 and the ATA-defined valid word marker. */
-    if (!(command_set_83 & (1U << 14)) ||
+    if ((command_set_83 & 0xC000U) != 0x4000U ||
         !(command_set_83 & (1U << 10)) ||
         sectors == 0U || sectors > (UINT64_MAX / AHCI_SECTOR_SIZE))
         return 0;
@@ -590,8 +592,7 @@ static int ahci_identify(ahci_port_t* port)
 
     port->sector_count = sectors;
     port->supports_flush_ext =
-        ((command_set_83 & (1U << 13)) != 0U) &&
-        ((command_set_84 & (1U << 14)) != 0U);
+        (command_set_83 & (1U << 13)) != 0U;
     return 1;
 }
 
@@ -851,8 +852,10 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
             ahci_port_t* port = &controller->ports[i];
             if (port->command_list.virtual_address)
             {
-                ahci_stop_port(port);
-                ahci_release_port_dma(port);
+                if (ahci_stop_port(port))
+                    ahci_release_port_dma(port);
+                else
+                    serial_write("VANTAOS_AHCI_DMA_RETAINED_BM_FAIL\n");
             }
         }
         return 0;
@@ -869,8 +872,10 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
         {
             port->online = 0U;
             port->failed = 1U;
-            ahci_stop_port(port);
-            ahci_release_port_dma(port);
+            if (ahci_stop_port(port))
+                ahci_release_port_dma(port);
+            else
+                serial_write("VANTAOS_AHCI_DMA_RETAINED_IDENTIFY_FAIL\n");
             serial_write("VANTAOS_AHCI_IDENTIFY_REJECTED\n");
             continue;
         }
@@ -886,8 +891,10 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
         {
             port->online = 0U;
             port->failed = 1U;
-            ahci_stop_port(port);
-            ahci_release_port_dma(port);
+            if (ahci_stop_port(port))
+                ahci_release_port_dma(port);
+            else
+                serial_write("VANTAOS_AHCI_DMA_RETAINED_REGISTER_FAIL\n");
             serial_write("VANTAOS_AHCI_BLOCK_REGISTER_FAIL\n");
             continue;
         }

@@ -798,6 +798,7 @@ fail_unmap_full:
     if (!(command & 0x0002U))
         pci_write_config16(pci, 0x04U, command);
     return 0;
+#endif
 }
 
 static int ahci_initialize_controller(ahci_controller_t* controller)
@@ -898,11 +899,10 @@ void ahci_initialize(void)
         int prepared = ahci_prepare_controller(pci, controller);
 #ifdef AHCI_TEST_DISCOVERY_ONLY
         if (prepared == 2)
-        {
             serial_write("VANTAOS_AHCI_CONTROLLER_DISCOVERED_READ_ONLY\n");
-            continue;
-        }
-#endif
+        else
+            serial_write("VANTAOS_AHCI_CONTROLLER_PROBE_REJECTED\n");
+#else
         if (!prepared)
         {
             serial_write("VANTAOS_AHCI_CONTROLLER_REJECTED\n");
@@ -918,5 +918,6 @@ void ahci_initialize(void)
         }
         ++controller_count;
         serial_write("VANTAOS_AHCI_CONTROLLER_READY\n");
+#endif
     }
 }

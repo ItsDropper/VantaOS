@@ -69,6 +69,7 @@
 
 #define AHCI_PIS_TFES        (1U << 30)
 #define AHCI_TFD_ERR         (1U << 0)
+#define AHCI_TFD_DF          (1U << 5)
 #define AHCI_TFD_DRQ         (1U << 3)
 #define AHCI_TFD_BSY         (1U << 7)
 #define AHCI_SSTS_DET_MASK   0x0FU
@@ -525,7 +526,7 @@ static int ahci_issue_command(ahci_port_t* port, uint8_t command,
         {
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
             if (task_file & (AHCI_TFD_BSY | AHCI_TFD_DRQ |
-                             AHCI_TFD_ERR | (1U << 5)))
+                             AHCI_TFD_ERR | AHCI_TFD_DF))
             {
                 port->failed = 1U;
                 return 0;
@@ -594,12 +595,7 @@ static int ahci_identify(ahci_port_t* port)
     /* Only expose the 512-byte logical-sector format implemented here. */
     if ((sector_info & 0xC000U) == 0x4000U &&
         (sector_info & (1U << 12)))
-    {
-        uint32_t words_per_sector =
-            (uint32_t)identify[117] | ((uint32_t)identify[118] << 16);
-        if (words_per_sector != 256U)
-            return 0;
-    }
+        return 0; /* This implementation only exposes 512-byte logical sectors. */
 
     port->sector_count = sectors;
     port->supports_flush_ext =
@@ -960,7 +956,8 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
         serial_write("VANTAOS_AHCI_IDENTIFY_OK\n");
         port->block.sector_count = port->sector_count;
         port->block.sector_size = AHCI_SECTOR_SIZE;
-        port->block.flags = BLOCK_DEVICE_TRANSPORT_AHCI;
+        port->block.flags = BLOCK_DEVICE_TRANSPORT_AHCI |
+            (port->supports_flush_ext ? 0U : BLOCK_DEVICE_READ_ONLY);
         port->block.ops = &ahci_block_ops;
         port->block.driver_data = port;
         port->block.parent_device = (device_t*)&controller->pci->core;

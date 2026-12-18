@@ -201,6 +201,17 @@ static void ahci_write32(volatile uint8_t* base, uint32_t offset,
     __asm__ volatile ("" ::: "memory");
 }
 
+static void ahci_log_hex32(const char* label, uint32_t value)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    char text[11] = "0x00000000";
+    for (uint32_t i = 0U; i < 8U; ++i)
+        text[2U + i] = digits[(value >> ((7U - i) * 4U)) & 0x0FU];
+    serial_write(label);
+    serial_write(text);
+    serial_write("\n");
+}
+
 static uint32_t ahci_port_read(ahci_port_t* port, uint32_t offset)
 {
     return ahci_read32(port->registers, AHCI_PORT_BASE +
@@ -1028,26 +1039,59 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
 {
     uint32_t found = 0U;
     int unsafe_port = 0;
+    ahci_log_hex32("VANTAOS_AHCI_CAP=", controller->cap);
+    ahci_log_hex32("VANTAOS_AHCI_PI=", controller->implemented_ports);
     for (uint32_t i = 0U; i < controller->port_count; ++i)
     {
         if (!(controller->implemented_ports & (1U << i)))
             continue;
+        uint32_t port_base = AHCI_PORT_BASE + i * AHCI_PORT_SIZE;
+        uint32_t initial_status = ahci_read32(controller->registers,
+                                               port_base + AHCI_PORT_SSTS);
+        uint32_t initial_command = ahci_read32(controller->registers,
+                                               port_base + AHCI_PORT_CMD);
+        uint32_t initial_signature = ahci_read32(controller->registers,
+                                                  port_base + AHCI_PORT_SIG);
+        if (i == 0U)
+        {
+            ahci_log_hex32("VANTAOS_AHCI_PORT0_SSTS_BEFORE=", initial_status);
+            ahci_log_hex32("VANTAOS_AHCI_PORT0_CMD_BEFORE=", initial_command);
+            ahci_log_hex32("VANTAOS_AHCI_PORT0_SIG_BEFORE=", initial_signature);
+        }
         if (!ahci_port_link_ready(controller, i))
+        {
+            if (i == 0U)
+                ahci_log_hex32("VANTAOS_AHCI_PORT0_SSTS_AFTER_LINK=",
+                    ahci_read32(controller->registers,
+                                port_base + AHCI_PORT_SSTS));
             continue;
+        }
         uint32_t signature = ahci_read32(controller->registers,
-            AHCI_PORT_BASE + i * AHCI_PORT_SIZE + AHCI_PORT_SIG);
+            port_base + AHCI_PORT_SIG);
         if (signature != AHCI_SIG_ATA)
+        {
+            if (i == 0U)
+                ahci_log_hex32("VANTAOS_AHCI_PORT0_SIGNATURE_REJECTED=", signature);
             continue;
+        }
         if (found >= AHCI_MAX_PORTS)
             break;
         int started = ahci_start_port(controller, i, &controller->ports[i]);
         if (started < 0)
         {
+            if (i == 0U)
+                serial_write("VANTAOS_AHCI_PORT0_START_QUARANTINED\n");
             unsafe_port = 1;
             break;
         }
         if (started > 0)
+        {
+            if (i == 0U)
+                serial_write("VANTAOS_AHCI_PORT0_ENGINE_STARTED\n");
             ++found;
+        }
+        else if (i == 0U)
+            serial_write("VANTAOS_AHCI_PORT0_START_REJECTED\n");
     }
 
     if (unsafe_port)

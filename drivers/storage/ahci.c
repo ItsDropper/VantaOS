@@ -923,7 +923,10 @@ fail_restore:
     ghc = ahci_read32(full, AHCI_REG_GHC);
     if (ghc == UINT32_MAX)
         goto fail_unmap_full;
-    ahci_write32(full, AHCI_REG_GHC, ghc & ~AHCI_GHC_IE);
+    ahci_write32(full, AHCI_REG_GHC,
+                 (ghc | AHCI_GHC_AE) & ~AHCI_GHC_IE);
+    if (!(ahci_read32(full, AHCI_REG_GHC) & AHCI_GHC_AE))
+        goto fail_unmap_full;
     if (!ahci_stop_all_ports(controller))
     {
         if ((pci_read_config16(pci, 0x04U) & 0x0004U) &&

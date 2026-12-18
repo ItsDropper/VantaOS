@@ -118,7 +118,6 @@ typedef struct
     uint16_t flags;
     uint16_t prdt_length;
     volatile uint32_t transferred_bytes;
-    uint32_t reserved;
     uint32_t table_base_low;
     uint32_t table_base_high;
     uint32_t reserved2[4];

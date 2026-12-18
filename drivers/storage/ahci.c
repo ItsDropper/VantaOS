@@ -850,7 +850,7 @@ static int ahci_prepare_controller(const struct pci_device* pci,
         return 0;
 
     global = (volatile uint8_t*)mmio_map_region(
-        bar, (size_t)AHCI_ABAR_PORT_BASE);
+        bar, (size_t)AHCI_ABAR_PROBE_SIZE);
     if (!global)
         goto fail_restore;
 
@@ -873,7 +873,7 @@ static int ahci_prepare_controller(const struct pci_device* pci,
         (sized && bar_size < required_span))
         goto fail_unmap_global;
 
-    if (!mmio_unmap_region((void*)global, (size_t)AHCI_ABAR_PORT_BASE))
+    if (!mmio_unmap_region((void*)global, (size_t)AHCI_ABAR_PROBE_SIZE))
     {
         if (!(command & 0x0002U))
             pci_write_config16(pci, 0x04U, command);
@@ -889,7 +889,7 @@ static int ahci_prepare_controller(const struct pci_device* pci,
     return 2;
 
 fail_unmap_global:
-    mmio_unmap_region((void*)global, (size_t)AHCI_ABAR_PORT_BASE);
+    mmio_unmap_region((void*)global, (size_t)AHCI_ABAR_PROBE_SIZE);
     global = 0;
 fail_restore:
     if (!(command & 0x0002U))
@@ -943,7 +943,7 @@ fail_restore:
     return 1;
 
 fail_unmap_global:
-    mmio_unmap_region((void*)global, (size_t)AHCI_ABAR_PORT_BASE);
+    mmio_unmap_region((void*)global, (size_t)AHCI_ABAR_PROBE_SIZE);
     global = 0;
 fail_restore:
     if (!(command & 0x0002U))

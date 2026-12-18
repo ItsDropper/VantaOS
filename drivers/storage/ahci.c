@@ -876,11 +876,15 @@ static int ahci_prepare_controller(const struct pci_device* pci,
     else if (!(command & 0x0002U))
     {
         /* Bus mastering without MMIO decode cannot be handed off safely. */
+        serial_write("VANTAOS_AHCI_REJECT_BUSMASTER_WITHOUT_MMIO\n");
         return 0;
     }
 
     if (!(command & 0x0002U) && !pci_enable_memory_space(pci))
+    {
+        serial_write("VANTAOS_AHCI_REJECT_MEMORY_DECODE\n");
         return 0;
+    }
 
     global = (volatile uint8_t*)mmio_map_region(
         bar, (size_t)AHCI_ABAR_PROBE_SIZE);

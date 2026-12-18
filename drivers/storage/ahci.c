@@ -422,9 +422,14 @@ static int ahci_start_port(ahci_controller_t* controller, uint32_t number,
     if (!ahci_wait_port(port, AHCI_PORT_CMD, AHCI_PCMD_FR,
                         AHCI_PCMD_FR, 1000U))
     {
-        ahci_stop_port(port);
-        ahci_release_port_dma(port);
-        return 0;
+        port->failed = 1U;
+        if (ahci_stop_port(port))
+        {
+            ahci_release_port_dma(port);
+            return 0;
+        }
+        serial_write("VANTAOS_AHCI_DMA_RETAINED_PORT_START_FAIL\n");
+        return -1;
     }
 
     command = ahci_port_read(port, AHCI_PORT_CMD);
@@ -437,7 +442,10 @@ static int ahci_start_port(ahci_controller_t* controller, uint32_t number,
         if (ahci_stop_port(port))
             ahci_release_port_dma(port);
         else
+        {
             serial_write("VANTAOS_AHCI_DMA_RETAINED_PORT_START_FAIL\n");
+            return -1;
+        }
         return 0;
     }
     return 1;
@@ -820,7 +828,15 @@ fail_restore:
     ahci_write32(full, AHCI_REG_GHC,
                  ahci_read32(full, AHCI_REG_GHC) & ~AHCI_GHC_IE);
     if (!ahci_stop_all_ports(controller))
+    {
+        if ((pci_read_config16(pci, 0x04U) & 0x0004U) &&
+            !pci_disable_bus_mastering(pci))
+        {
+            serial_write("VANTAOS_AHCI_DMA_RETAINED_HANDOFF_FAIL\n");
+            return -1;
+        }
         goto fail_unmap_full;
+    }
 
     if ((pci_read_config16(pci, 0x04U) & 0x0004U) &&
         !pci_disable_bus_mastering(pci))
@@ -850,6 +866,7 @@ fail_unmap_full:
 static int ahci_initialize_controller(ahci_controller_t* controller)
 {
     uint32_t found = 0U;
+    int unsafe_port = 0;
     for (uint32_t i = 0U; i < controller->port_count; ++i)
     {
         if (!(controller->implemented_ports & (1U << i)))
@@ -864,9 +881,31 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
             continue;
         if (found >= AHCI_MAX_PORTS)
             break;
-        if (!ahci_start_port(controller, i, &controller->ports[i]))
-            continue;
-        ++found;
+        int started = ahci_start_port(controller, i, &controller->ports[i]);
+        if (started < 0)
+        {
+            unsafe_port = 1;
+            break;
+        }
+        if (started > 0)
+            ++found;
+    }
+
+    if (unsafe_port)
+    {
+        /* PCI bus mastering is still disabled. Retain uncertain DMA pages. */
+        for (uint32_t i = 0U; i < controller->port_count; ++i)
+        {
+            ahci_port_t* port = &controller->ports[i];
+            if (port->command_list.virtual_address && !port->failed)
+            {
+                if (ahci_stop_port(port))
+                    ahci_release_port_dma(port);
+                else
+                    port->failed = 1U;
+            }
+        }
+        return -1;
     }
 
     if (found == 0U)
@@ -875,16 +914,23 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
     /* All per-port DMA allocations and engine programming precede PCI BM. */
     if (!pci_enable_bus_mastering(controller->pci))
     {
+        int bus_master_cleared = pci_disable_bus_mastering(controller->pci);
+        int all_stopped = 1;
         for (uint32_t i = 0U; i < controller->port_count; ++i)
         {
             ahci_port_t* port = &controller->ports[i];
-            if (port->command_list.virtual_address)
+            if (port->command_list.virtual_address && !port->failed)
             {
                 if (ahci_stop_port(port))
                     ahci_release_port_dma(port);
                 else
-                    serial_write("VANTAOS_AHCI_DMA_RETAINED_BM_FAIL\n");
+                    all_stopped = 0;
             }
+        }
+        if (!bus_master_cleared || !all_stopped)
+        {
+            serial_write("VANTAOS_AHCI_DMA_RETAINED_BM_FAIL\n");
+            return -1;
         }
         return 0;
     }
@@ -893,7 +939,7 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
     for (uint32_t i = 0U; i < controller->port_count; ++i)
     {
         ahci_port_t* port = &controller->ports[i];
-        if (!port->command_list.virtual_address)
+        if (!port->command_list.virtual_address || port->failed)
             continue;
         port->online = 1U;
         if (!ahci_identify(port))
@@ -955,12 +1001,26 @@ void ahci_initialize(void)
         else
             serial_write("VANTAOS_AHCI_CONTROLLER_PROBE_REJECTED\n");
 #else
+        if (prepared < 0)
+        {
+            /* Keep the MMIO mapping and all uncertain DMA allocations pinned. */
+            ++controller_count;
+            serial_write("VANTAOS_AHCI_CONTROLLER_QUARANTINED\n");
+            continue;
+        }
         if (!prepared)
         {
             serial_write("VANTAOS_AHCI_CONTROLLER_REJECTED\n");
             continue;
         }
-        if (!ahci_initialize_controller(controller))
+        int initialized_controller = ahci_initialize_controller(controller);
+        if (initialized_controller < 0)
+        {
+            ++controller_count;
+            serial_write("VANTAOS_AHCI_CONTROLLER_QUARANTINED\n");
+            continue;
+        }
+        if (!initialized_controller)
         {
             serial_write("VANTAOS_AHCI_CONTROLLER_INIT_FAIL\n");
             mmio_unmap_region((void*)controller->registers,

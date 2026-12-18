@@ -632,7 +632,7 @@ static int ahci_issue_command(ahci_port_t* port, uint8_t command,
                        ahci_port_read(port, AHCI_PORT_TFD));
         return 0;
     }
-    serial_write("VANTAOS_AHCI_IDENTIFY_PRECOMMAND_READY\\n");
+    serial_write("VANTAOS_AHCI_IDENTIFY_PRECOMMAND_READY\n");
 
     memset(&headers[AHCI_COMMAND_SLOT], 0, sizeof(headers[0]));
     memset(table, 0, sizeof(*table));
@@ -1177,7 +1177,7 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
         return 1;
 
     /* All per-port DMA allocations and engine programming precede PCI BM. */
-    serial_write("VANTAOS_AHCI_BUSMASTER_ENABLE_BEGIN\\n");
+    serial_write("VANTAOS_AHCI_BUSMASTER_ENABLE_BEGIN\n");
     if (!pci_enable_bus_mastering(controller->pci))
     {
         int bus_master_cleared = pci_disable_bus_mastering(controller->pci);
@@ -1201,7 +1201,7 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
         return 0;
     }
     controller->bus_master_enabled = 1U;
-    serial_write("VANTAOS_AHCI_BUSMASTER_ENABLED\\n");
+    serial_write("VANTAOS_AHCI_BUSMASTER_ENABLED\n");
 
     for (uint32_t i = 0U; i < controller->port_count; ++i)
     {
@@ -1210,7 +1210,7 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
             continue;
         port->online = 1U;
         if (i == 0U)
-            serial_write("VANTAOS_AHCI_IDENTIFY_BEGIN\\n");
+            serial_write("VANTAOS_AHCI_IDENTIFY_BEGIN\n");
         if (!ahci_identify(port))
         {
             port->online = 0U;

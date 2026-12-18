@@ -139,6 +139,25 @@ uint64_t timer_get_uptime_ms(void) {
                                    timer_get_frequency());
 }
 
+/*
+ * Use TSC only while IF is clear. In that case the caller cannot be
+ * preempted/migrated while it measures a short hardware wait, and IRQ-driven
+ * uptime cannot advance. With IF set, use the normal monotonic tick clock.
+ * If calibration failed, retain the tick clock and the caller's bounded
+ * fallback rather than pretending an uncalibrated TSC is a time source.
+ */
+uint64_t timer_get_monotonic_ms(void) {
+    uint64_t flags;
+    __asm__ volatile ("pushfq; popq %0" : "=r"(flags));
+    if ((flags & (1ULL << 9)) != 0U || tsc_per_tick == 0U)
+        return timer_get_uptime_ms();
+
+    uint64_t elapsed_tsc = read_tsc_counter() - tsc_origin;
+    uint64_t elapsed_ticks =
+        vanta_timer_tsc_to_ticks(elapsed_tsc, tsc_per_tick);
+    return vanta_timer_ticks_to_ms(elapsed_ticks, timer_get_frequency());
+}
+
 void sleep_ms(uint32_t ms) {
     uint64_t interrupt_flags;
     __asm__ volatile ("pushfq; popq %0" : "=r"(interrupt_flags));

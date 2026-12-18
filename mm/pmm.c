@@ -466,19 +466,30 @@ void* pmm_alloc_block(void)
     return pmm_alloc_block_below(PMM_IDENTITY_MAP_LIMIT);
 }
 
-int pmm_alloc_contiguous_blocks_below(uint32_t count,
-                                      uint64_t max_address_exclusive,
-                                      void **base_address)
+int pmm_alloc_contiguous_blocks_constrained(
+    uint32_t count, uint64_t max_address_exclusive,
+    uint64_t alignment, uint64_t boundary, void **base_address)
 {
-    uint32_t run_start = 0U;
     uint32_t run_length = 0U;
     uint32_t limit_blocks;
+    uint64_t allocation_bytes;
 
-    if (base_address == NULL)
+    if (!base_address)
         return 0;
     *base_address = NULL;
-    if (count == 0U)
+    if (count == 0U || alignment < PAGE_SIZE ||
+        (alignment & (PAGE_SIZE - 1U)) != 0U ||
+        (alignment & (alignment - 1U)) != 0U)
         return 0;
+
+    allocation_bytes = (uint64_t)count * PAGE_SIZE;
+    if (boundary != 0U &&
+        (boundary < PAGE_SIZE ||
+         (boundary & (PAGE_SIZE - 1U)) != 0U ||
+         (boundary & (boundary - 1U)) != 0U ||
+         allocation_bytes > boundary))
+        return 0;
+
     uint64_t physical_limit = paging_physical_address_limit();
     if (physical_limit == 0U || physical_limit > PMM_MAX_PHYSICAL_ADDRESS)
         physical_limit = PMM_MAX_PHYSICAL_ADDRESS;
@@ -502,43 +513,56 @@ int pmm_alloc_contiguous_blocks_below(uint32_t count,
         return 0;
     }
 
-    /* Search the complete eligible physical range; next-fit hints can split
-       an otherwise valid contiguous run and are intentionally not used here. */
+    /*
+     * Scan the complete eligible range. Evaluate every sliding run so an
+     * alignment or boundary miss does not hide a later valid candidate.
+     */
     for (uint32_t block = 0U; block < limit_blocks; ++block)
     {
-        if (!bitmap_test(pmm_bitmap, block) &&
-            !bitmap_test(pmm_reserved_bitmap, block))
-        {
-            if (run_length == 0U)
-                run_start = block;
-            ++run_length;
-            if (run_length == count)
-            {
-                uint64_t physical = (uint64_t)run_start * PAGE_SIZE;
-                uintptr_t virtual_address = paging_physical_to_virtual(
-                    physical, (uint64_t)count * PAGE_SIZE);
-                if (virtual_address != 0U)
-                {
-                    for (uint32_t i = 0U; i < count; ++i)
-                        bitmap_set(pmm_bitmap, run_start + i);
-                    free_blocks -= count;
-                    *base_address = (void*)virtual_address;
-                    spinlock_unlock(&pmm_lock);
-                    return 1;
-                }
-                run_length = 0U;
-            }
-        }
-        else
+        if (bitmap_test(pmm_bitmap, block) ||
+            bitmap_test(pmm_reserved_bitmap, block))
         {
             run_length = 0U;
+            continue;
         }
+
+        if (run_length < count)
+            ++run_length;
+        if (run_length < count)
+            continue;
+
+        uint32_t run_start = block + 1U - count;
+        uint64_t physical = (uint64_t)run_start * PAGE_SIZE;
+        uint64_t last = physical + allocation_bytes - 1U;
+        if ((physical & (alignment - 1U)) != 0U ||
+            (boundary != 0U &&
+             (physical & ~(boundary - 1U)) != (last & ~(boundary - 1U))))
+            continue;
+
+        uintptr_t virtual_address = paging_physical_to_virtual(
+            physical, allocation_bytes);
+        if (virtual_address == 0U)
+            continue;
+
+        for (uint32_t i = 0U; i < count; ++i)
+            bitmap_set(pmm_bitmap, run_start + i);
+        free_blocks -= count;
+        *base_address = (void*)virtual_address;
+        spinlock_unlock(&pmm_lock);
+        return 1;
     }
 
     spinlock_unlock(&pmm_lock);
     return 0;
 }
 
+int pmm_alloc_contiguous_blocks_below(uint32_t count,
+                                      uint64_t max_address_exclusive,
+                                      void **base_address)
+{
+    return pmm_alloc_contiguous_blocks_constrained(
+        count, max_address_exclusive, PAGE_SIZE, 0U, base_address);
+}
 int pmm_alloc_contiguous_blocks(uint32_t count, void **base_address)
 {
     return pmm_alloc_contiguous_blocks_below(

@@ -139,6 +139,37 @@ int main(void)
         pmm_free_block((void *)((uintptr_t)run + (uintptr_t)i * PAGE_SIZE));
     assert(pmm_get_free_blocks() == free_before);
 
+    /*
+     * DMA-style constraints must be satisfied by the allocator itself, not
+     * merely detected and rejected after an arbitrary run is returned.
+     */
+    run = NULL;
+    assert(pmm_alloc_contiguous_blocks_constrained(
+        1U, 0x110000ULL, 8192U, 0U, &run));
+    assert(run == (void*)(uintptr_t)0x102000ULL);
+    assert(((uintptr_t)run & 8191U) == 0U);
+    pmm_free_block(run);
+    assert(pmm_get_free_blocks() == free_before);
+
+    /* A two-page DMA segment must fit wholly inside its 8 KiB boundary. */
+    run = NULL;
+    assert(pmm_alloc_contiguous_blocks_constrained(
+        2U, 0x110000ULL, 4096U, 8192U, &run));
+    assert(run == (void*)(uintptr_t)0x104000ULL);
+    assert(((uintptr_t)run & 8191U) == 0U);
+    pmm_free_block(run);
+    pmm_free_block((void*)((uintptr_t)run + PAGE_SIZE));
+    assert(pmm_get_free_blocks() == free_before);
+
+    run = (void*)(uintptr_t)1U;
+    assert(!pmm_alloc_contiguous_blocks_constrained(
+        2U, 0x110000ULL, 4096U, 4096U, &run));
+    assert(run == NULL);
+    assert(!pmm_alloc_contiguous_blocks_constrained(
+        1U, 0x110000ULL, 6144U, 0U, &run));
+    assert(run == NULL);
+    assert(pmm_get_free_blocks() == free_before);
+
     /* Address-limited single-page allocations must not cross the ceiling. */
     void* limited_a = pmm_alloc_block_below(0x104000ULL);
     void* limited_b = pmm_alloc_block_below(0x104000ULL);

@@ -88,7 +88,12 @@ struct device_driver
     const device_id_t* ids;
     uint32_t id_count;
     device_probe_result_t (*probe)(device_t*);
-    /* Return nonzero only after hardware and all DMA access are quiescent. */
+    /*
+     * Must not mutate device->state or device->driver. Mask device interrupt
+     * sources, release/drain IRQ vectors, stop and verify all DMA, then release
+     * hardware resources. Return nonzero only when teardown is fully quiescent;
+     * failure or contract violation quarantines the device and retains resources.
+     */
     int (*remove)(device_t*);
     void* context;
 };
@@ -101,6 +106,12 @@ int device_unregister_owned(device_t* device, const void* owner);
 int device_acquire(device_t* device);
 /* Acquires only a device that is currently bound to a driver. */
 int device_acquire_bound(device_t* device);
+/*
+ * Lookup-and-pin variants close the race between finding a device and
+ * acquiring its lifetime reference. Every non-NULL result must be released.
+ */
+device_t* device_find_acquire(device_bus_t bus, const char* name);
+device_t* device_find_bound_acquire(device_bus_t bus, const char* name);
 void device_release(device_t* device);
 
 int device_driver_register(const device_driver_t* driver);

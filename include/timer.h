@@ -47,7 +47,14 @@ uint64_t timer_tsc_ticks_per_second(void);
 /** Returns the configured PIT frequency in ticks per second. */
 uint32_t timer_get_frequency(void);
 
-/** Returns monotonic milliseconds since timer initialization. */
+/** Returns the interrupt/tick-based uptime in milliseconds. */
 uint64_t timer_get_uptime_ms(void);
+
+/*
+ * Returns monotonic milliseconds for bounded hardware waits. With IF clear,
+ * uses calibrated TSC time so IRQ-save critical sections still make progress;
+ * with IF set, uses the ordinary tick clock.
+ */
+uint64_t timer_get_monotonic_ms(void);
 
 #endif // TIMER_H

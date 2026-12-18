@@ -314,12 +314,21 @@ jobs:
             scripts/test_pmm_contiguous.c mm/pmm.c \
             -o /tmp/vantaos-pmm-contiguous-test
           /tmp/vantaos-pmm-contiguous-test
-      - name: Test DMA device address-mask contract
+      - name: Test DMA device address-width, alignment, boundary and overflow contract
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
             scripts/test_dma_contract.c mm/dma.c \
             -o /tmp/vantaos-dma-contract-test
           /tmp/vantaos-dma-contract-test
+
+      - name: Test NVMe controller timeout arithmetic
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            scripts/test_nvme_timeout.c -o /tmp/vantaos-nvme-timeout-test
+          /tmp/vantaos-nvme-timeout-test
+
+      - name: Guard NVMe command deadline clock consistency
+        run: python3 scripts/check_nvme_timeout_clock.py
 
       - name: Test kernel mutex API contract
         run: |
@@ -343,6 +352,12 @@ jobs:
             scripts/test_barrier_api.c -o /tmp/vantaos-barrier-api-test
           /tmp/vantaos-barrier-api-test
 
+      - name: Test AHCI command FIS device register encoding
+        run: |
+          set -euo pipefail
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            scripts/test_ahci_fis.c -o /tmp/vantaos-ahci-fis-test
+          /tmp/vantaos-ahci-fis-test
       - name: Test AHCI PRDT descriptor builder
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
@@ -357,35 +372,35 @@ jobs:
 
       - name: Test safe AHCI PCI discovery lifecycle
         run: |
-          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+          gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-function -ffunction-sections -fdata-sections -Wl,--gc-sections -DAHCI_TEST_DISCOVERY_ONLY -Iinclude \
             scripts/test_ahci_discovery.c drivers/storage/ahci.c \
             -o /tmp/vantaos-ahci-discovery-test
           /tmp/vantaos-ahci-discovery-test
-          gcc -std=c11 -Wall -Wextra -Werror -DAHCI_TEST_UNSAFE -Iinclude \
+          gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-function -ffunction-sections -fdata-sections -Wl,--gc-sections -DAHCI_TEST_DISCOVERY_ONLY -DAHCI_TEST_UNSAFE -Iinclude \
             scripts/test_ahci_discovery.c drivers/storage/ahci.c \
             -o /tmp/vantaos-ahci-discovery-unsafe-test
           /tmp/vantaos-ahci-discovery-unsafe-test
-          gcc -std=c11 -Wall -Wextra -Werror -DAHCI_TEST_BAD_CAP -Iinclude \
+          gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-function -ffunction-sections -fdata-sections -Wl,--gc-sections -DAHCI_TEST_DISCOVERY_ONLY -DAHCI_TEST_BAD_CAP -Iinclude \
             scripts/test_ahci_discovery.c drivers/storage/ahci.c \
             -o /tmp/vantaos-ahci-discovery-bad-cap-test
           /tmp/vantaos-ahci-discovery-bad-cap-test
-          gcc -std=c11 -Wall -Wextra -Werror -DAHCI_TEST_BAD_GHC -Iinclude \
+          gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-function -ffunction-sections -fdata-sections -Wl,--gc-sections -DAHCI_TEST_DISCOVERY_ONLY -DAHCI_TEST_BAD_GHC -Iinclude \
             scripts/test_ahci_discovery.c drivers/storage/ahci.c \
             -o /tmp/vantaos-ahci-discovery-bad-ghc-test
           /tmp/vantaos-ahci-discovery-bad-ghc-test
-          gcc -std=c11 -Wall -Wextra -Werror -DAHCI_TEST_MAP_FAIL -Iinclude \
+          gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-function -ffunction-sections -fdata-sections -Wl,--gc-sections -DAHCI_TEST_DISCOVERY_ONLY -DAHCI_TEST_MAP_FAIL -Iinclude \
             scripts/test_ahci_discovery.c drivers/storage/ahci.c \
             -o /tmp/vantaos-ahci-discovery-map-fail-test
           /tmp/vantaos-ahci-discovery-map-fail-test
-          gcc -std=c11 -Wall -Wextra -Werror -DAHCI_TEST_RESTORE_FAIL -Iinclude \
+          gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-function -ffunction-sections -fdata-sections -Wl,--gc-sections -DAHCI_TEST_DISCOVERY_ONLY -DAHCI_TEST_RESTORE_FAIL -Iinclude \
             scripts/test_ahci_discovery.c drivers/storage/ahci.c \
             -o /tmp/vantaos-ahci-discovery-restore-fail-test
           /tmp/vantaos-ahci-discovery-restore-fail-test
-          gcc -std=c11 -Wall -Wextra -Werror -DAHCI_TEST_UNMAP_FAIL -Iinclude \
+          gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-function -ffunction-sections -fdata-sections -Wl,--gc-sections -DAHCI_TEST_DISCOVERY_ONLY -DAHCI_TEST_UNMAP_FAIL -Iinclude \
             scripts/test_ahci_discovery.c drivers/storage/ahci.c \
             -o /tmp/vantaos-ahci-discovery-unmap-fail-test
           /tmp/vantaos-ahci-discovery-unmap-fail-test
-          gcc -std=c11 -Wall -Wextra -Werror -DAHCI_TEST_SMALL_BAR -Iinclude scripts/test_ahci_discovery.c drivers/storage/ahci.c -o /tmp/vantaos-ahci-discovery-small-bar-test
+          gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-function -ffunction-sections -fdata-sections -Wl,--gc-sections -DAHCI_TEST_DISCOVERY_ONLY -DAHCI_TEST_SMALL_BAR -Iinclude scripts/test_ahci_discovery.c drivers/storage/ahci.c -o /tmp/vantaos-ahci-discovery-small-bar-test
           /tmp/vantaos-ahci-discovery-small-bar-test
 
       - name: Test common device registry and driver lifecycle
@@ -1212,7 +1227,7 @@ jobs:
             exit 1
           fi
           sleep 1
-          for marker in VANTAOS_NVME_NAMESPACE_OK VANTAOS_NVME_CONTROLLER_OK VANTAOS_NVME_DIRECT_DMA_OK VANTAOS_NVME_IO_SELFTEST_OK VANTAOS_FAT32_BACKEND_ATA_OK; do
+          for marker in VANTAOS_NVME_NAMESPACE_OK VANTAOS_NVME_CONTROLLER_OK VANTAOS_NVME_DIRECT_DMA_OK VANTAOS_NVME_QUEUE_RECOVERY_SELFTEST_OK VANTAOS_NVME_IO_SELFTEST_OK VANTAOS_FAT32_BACKEND_ATA_OK; do
             if ! grep -q "$marker" "$log"; then
               echo "Missing NVMe end-to-end marker: $marker"
               cat "$log" 2>/dev/null || true
@@ -1256,8 +1271,8 @@ jobs:
               exit 1
             fi
             sleep 1
-            for marker in VANTAOS_NVME_NAMESPACE_OK VANTAOS_NVME_IO_SELFTEST_OK \
-                          VANTAOS_FAT32_BACKEND_NVME_OK VANTAOS_FAT32_BLOCK_DEVICE_MOUNT_OK \
+            for marker in VANTAOS_NVME_NAMESPACE_OK VANTAOS_NVME_QUEUE_RECOVERY_SELFTEST_OK \
+                          VANTAOS_NVME_IO_SELFTEST_OK VANTAOS_FAT32_BACKEND_NVME_OK VANTAOS_FAT32_BLOCK_DEVICE_MOUNT_OK \
                           VANTAOS_FILESYSTEM_NAMESPACE_OK VANTAOS_FAT32_WRITE_READBACK_OK \
                           VANTAOS_FAT32_MULTICLUSTER_IO_OK VANTAOS_FILESYSTEM_MUTATION_OK; do
               if ! grep -q "$marker" "$log"; then
@@ -1280,6 +1295,62 @@ jobs:
           mcopy -i nvme-fat32.img ::/VNTTEST.TXT /tmp/nvme-fat32-persisted.txt
           grep -qx 'VANTAOS_FAT32_WRITE_OK' /tmp/nvme-fat32-persisted.txt
           echo "NVMe-only FAT32 operations and reboot persistence passed."
+
+      - name: AHCI SATA filesystem integration and reboot persistence
+        if: steps.scope.outputs.full == '1' || steps.scope.outputs.nvme == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A disposable raw FAT32 image is exposed only through an AHCI SATA port.
+          cp nvme-fat32-template.img ahci-fat32.img
+          for boot in 1 2; do
+            log="ahci-fat32-boot-${boot}.log"
+            set +e
+            timeout 35s qemu-system-x86_64 \
+              -machine pc \
+              -smp 2 \
+              -m 512M \
+              -device ich9-ahci,id=ahci \
+              -drive file=VantaOS.iso,media=cdrom,format=raw \
+              -drive file=ahci-fat32.img,if=none,id=ahcifs,format=raw \
+              -device ide-hd,drive=ahcifs,bus=ahci.0 \
+              -boot order=d \
+              -display none \
+              -serial "file:${log}" \
+              -monitor none \
+              -no-reboot
+            result=$?
+            set -e
+            if [ "$result" -ne 124 ]; then
+              echo "AHCI SATA filesystem QEMU exited early (boot $boot, exit $result)."
+              cat "$log" 2>/dev/null || true
+              exit 1
+            fi
+            sleep 1
+            for marker in VANTAOS_AHCI_CONTROLLER_READY VANTAOS_AHCI_IDENTIFY_OK \
+                          VANTAOS_AHCI_PORT_ONLINE VANTAOS_FAT32_BACKEND_AHCI_OK \
+                          VANTAOS_FAT32_BLOCK_DEVICE_MOUNT_OK VANTAOS_FAT32_WRITE_READBACK_OK \
+                          VANTAOS_FAT32_MULTICLUSTER_IO_OK VANTAOS_FILESYSTEM_MUTATION_OK; do
+              if ! grep -q "$marker" "$log"; then
+                echo "Missing AHCI-backed filesystem assertion '$marker' on boot $boot."
+                cat "$log" 2>/dev/null || true
+                exit 1
+              fi
+            done
+            if grep -Eq '^VANTAOS_(AHCI|FAT32|FILESYSTEM)_[A-Z0-9_]*_FAIL' "$log"; then
+              echo "AHCI-backed filesystem self-test failed on boot $boot."
+              cat "$log"
+              exit 1
+            fi
+            if [ "$boot" -eq 2 ] && ! grep -q 'VANTAOS_FAT32_REBOOT_PERSIST_OK' "$log"; then
+              echo "AHCI-backed FAT32 write did not survive reboot."
+              cat "$log"
+              exit 1
+            fi
+          done
+          mcopy -i ahci-fat32.img ::/VNTTEST.TXT /tmp/ahci-fat32-persisted.txt
+          grep -qx 'VANTAOS_FAT32_WRITE_OK' /tmp/ahci-fat32-persisted.txt
+          echo "AHCI SATA IDENTIFY, read/write, filesystem mutation and reboot persistence passed."
 
       - name: Missing-storage and malformed-partition fallback tests
         if: steps.scope.outputs.full == '1' || steps.scope.outputs.nvme == '1'

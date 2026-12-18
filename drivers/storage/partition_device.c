@@ -195,7 +195,8 @@ static int partition_device_scan_disk_unlocked(block_device_t *disk)
         part->block.sector_size = disk->sector_size;
         part->block.flags = (disk->flags & (BLOCK_DEVICE_READ_ONLY | BLOCK_DEVICE_REMOVABLE |
                             BLOCK_DEVICE_TRANSPORT_ATA |
-                            BLOCK_DEVICE_TRANSPORT_NVME)) |
+                            BLOCK_DEVICE_TRANSPORT_NVME |
+                            BLOCK_DEVICE_TRANSPORT_AHCI)) |
                             BLOCK_DEVICE_PARTITION;
         part->block.ops = &partition_ops;
         part->block.driver_data = part;

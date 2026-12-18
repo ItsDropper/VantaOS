@@ -15,9 +15,12 @@
 #include "serial.h"
 #include "spinlock.h"
 #include "storage_driver.h"
+#include "timer.h"
+#include "nvme_timeout.h"
 
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 
 #define NVME_CLASS 0x01U
 #define NVME_SUBCLASS 0x08U
@@ -28,6 +31,7 @@
 #define NVME_PAGE_SIZE 4096U
 #define NVME_REGISTERS_SIZE 4096U
 #define NVME_WAIT_LIMIT 10000000U
+#define NVME_COMMAND_TIMEOUT_MS 30000U
 #define NVME_CSTS_RDY 0x01U
 #define NVME_CSTS_CFS 0x02U
 #define NVME_CC_EN 0x01U
@@ -104,6 +108,7 @@ typedef struct {
     uint32_t namespace_count;
     uint32_t controller_index;
     uint32_t max_transfer_pages;
+    uint32_t timeout_ms;
     uint16_t queue_depth;
     uint64_t direct_dma_commands;
     uint64_t bounce_dma_commands;
@@ -116,6 +121,9 @@ typedef struct {
     uint8_t io_phase;
     uint8_t initialized;
     uint8_t failed;
+#ifdef VANTAOS_SELF_TEST
+    uint8_t selftest_force_io_timeout;
+#endif
     spinlock_t io_lock;
 } nvme_controller_t;
 
@@ -133,6 +141,14 @@ static nvme_namespace_t namespaces[NVME_MAX_NAMESPACES];
 static uint32_t controller_count;
 static uint32_t namespace_count;
 static uint8_t driver_registered;
+
+/* Current x86 DMA backend is identity-mapped and capped below 4 GiB. */
+static const dma_device_t nvme_dma_device = {
+    .dma_mask = 0xFFFFFFFFULL,
+    .address_bits = 32U,
+    .alignment = NVME_PAGE_SIZE,
+    .boundary = 0U
+};
 
 static void nvme_restore_pci_command(const struct pci_device* pci,
                                         uint16_t saved_command)
@@ -168,31 +184,77 @@ static inline void mmio_write64(volatile uint8_t* base, uint32_t offset,
     __asm__ volatile ("" ::: "memory");
 }
 
+static int nvme_wait_deadline_expired(uint64_t start_ms,
+                                        uint32_t timeout_ms,
+                                        uint64_t* last_ms,
+                                        uint32_t* stalled_spins);
+
 static int wait_ready(nvme_controller_t* c, int ready)
 {
-    for (uint32_t i = 0; i < NVME_WAIT_LIMIT; ++i) {
+    const uint64_t start_ms = timer_get_monotonic_ms();
+    uint64_t last_ms = start_ms;
+    uint32_t stalled_spins = 0U;
+    const uint32_t timeout_ms = c->timeout_ms ? c->timeout_ms :
+                               NVME_TIMEOUT_DEFAULT_MS;
+
+    for (;;) {
         uint32_t status = mmio_read32(c->registers, 0x1CU);
-        if (status & NVME_CSTS_CFS)
+        int is_ready = (status & NVME_CSTS_RDY) != 0U;
+
+        /*
+         * A fatal-status controller can still complete shutdown. Ignore CFS
+         * while waiting for RDY=0, but never accept RDY=1 with CFS asserted.
+         */
+        if (is_ready == (ready != 0)) {
+            if (!ready || !(status & NVME_CSTS_CFS))
+                return 1;
+        }
+        if (ready && (status & NVME_CSTS_CFS))
             return 0;
-        if (((status & NVME_CSTS_RDY) != 0U) == (ready != 0))
-            return 1;
+        if (nvme_wait_deadline_expired(start_ms, timeout_ms,
+                                       &last_ms, &stalled_spins))
+            break;
         __asm__ volatile ("pause");
+    }
+    return 0;
+}
+
+static int nvme_wait_deadline_expired(uint64_t start_ms,
+                                        uint32_t timeout_ms,
+                                        uint64_t* last_ms,
+                                        uint32_t* stalled_spins)
+{
+    uint64_t now_ms = timer_get_monotonic_ms();
+    if (nvme_timeout_expired(start_ms, now_ms, timeout_ms))
+        return 1;
+
+    /*
+     * A timer source may stop after initialization. Keep a bounded fallback
+     * so a dead monotonic clock cannot turn a controller wait into an infinite
+     * loop. The fallback is only used while the reported clock is unchanged.
+     */
+    if (now_ms == *last_ms) {
+        if (++(*stalled_spins) >= NVME_WAIT_LIMIT)
+            return 1;
+    } else {
+        *last_ms = now_ms;
+        *stalled_spins = 0U;
     }
     return 0;
 }
 
 static int allocate_controller_memory(nvme_controller_t* c)
 {
-    if (!dma_alloc_page(&c->admin_submission)) return 0;
-    if (!dma_alloc_page(&c->admin_completion)) return 0;
-    if (!dma_alloc_page(&c->io_submission)) return 0;
-    if (!dma_alloc_page(&c->io_completion)) return 0;
-    if (!dma_alloc_page(&c->identify)) return 0;
+    if (!dma_alloc_page_for_device(&nvme_dma_device, &c->admin_submission)) return 0;
+    if (!dma_alloc_page_for_device(&nvme_dma_device, &c->admin_completion)) return 0;
+    if (!dma_alloc_page_for_device(&nvme_dma_device, &c->io_submission)) return 0;
+    if (!dma_alloc_page_for_device(&nvme_dma_device, &c->io_completion)) return 0;
+    if (!dma_alloc_page_for_device(&nvme_dma_device, &c->identify)) return 0;
     for (uint32_t slot = 0; slot < NVME_IO_SLOTS; ++slot) {
         nvme_io_slot_t* io = &c->io_slots[slot];
-        if (!dma_alloc_page(&io->prp_list)) return 0;
+        if (!dma_alloc_page_for_device(&nvme_dma_device, &io->prp_list)) return 0;
         for (uint32_t page = 0; page < NVME_MAX_TRANSFER_PAGES; ++page)
-            if (!dma_alloc_page(&io->pages[page])) return 0;
+            if (!dma_alloc_page_for_device(&nvme_dma_device, &io->pages[page])) return 0;
     }
     c->max_transfer_pages = NVME_MAX_TRANSFER_PAGES;
     return 1;
@@ -224,7 +286,15 @@ static int wait_completion(nvme_controller_t* c, int admin,
     volatile uint32_t* doorbell = admin ? c->admin_completion_doorbell :
                                           c->io_completion_doorbell;
 
-    for (uint32_t spin = 0; spin < NVME_WAIT_LIMIT; ++spin) {
+    const uint64_t start_ms = timer_get_monotonic_ms();
+    uint64_t last_ms = start_ms;
+    uint32_t stalled_spins = 0U;
+    const uint32_t timeout_ms = NVME_COMMAND_TIMEOUT_MS;
+    for (;;) {
+        if (nvme_wait_deadline_expired(start_ms, timeout_ms,
+                                       &last_ms, &stalled_spins))
+            break;
+
         nvme_completion_t completion;
         uint16_t status_phase = queue[*head].status_phase;
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
@@ -236,26 +306,32 @@ static int wait_completion(nvme_controller_t* c, int admin,
             completion.command_id = queue[*head].command_id;
             completion.status_phase = status_phase;
             if (completion.command_id != command_id) {
-                c->failed = 1;
+                c->failed = 1U;
                 return 0;
             }
-            if (result) *result = completion.result;
-            uint16_t status = completion.status_phase >> 1;
+            if (result)
+                *result = completion.result;
+            uint16_t status = completion.status_phase >> 1U;
             *head = (uint16_t)((*head + 1U) % c->queue_depth);
-            if (*head == 0) *phase ^= 1U;
+            if (*head == 0U)
+                *phase ^= 1U;
             *doorbell = *head;
             __asm__ volatile ("" ::: "memory");
-            if (status != 0U)
+            if (status != 0U) {
+                serial_write("VANTAOS_NVME_COMMAND_STATUS_ERROR\n");
                 return 0;
+            }
             return 1;
         }
         if (c->failed || (mmio_read32(c->registers, 0x1CU) & NVME_CSTS_CFS)) {
-            c->failed = 1;
+            c->failed = 1U;
             return 0;
         }
         __asm__ volatile ("pause");
     }
-    c->failed = 1;
+    c->failed = 1U;
+    serial_write(admin ? "VANTAOS_NVME_ADMIN_TIMEOUT\n" :
+                         "VANTAOS_NVME_IO_TIMEOUT\n");
     return 0;
 }
 
@@ -278,6 +354,99 @@ static int submit_command(nvme_controller_t* c, int admin,
     *doorbell = *tail;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     return wait_completion(c, admin, id, result);
+}
+
+/*
+ * Recover a failed controller only after CC.EN is cleared and CSTS.RDY reaches
+ * zero. RDY=0 is the DMA-quiescence boundary: until then every queue and PRP
+ * page remains allocated and untouched. Namespace objects remain registered;
+ * the same queue IDs are recreated before the controller is made available.
+ */
+static int nvme_recover_controller(nvme_controller_t* c)
+{
+    if (!c || !c->registers || c->queue_depth < 2U ||
+        !c->admin_submission.virtual_address ||
+        !c->admin_completion.virtual_address ||
+        !c->io_submission.virtual_address ||
+        !c->io_completion.virtual_address)
+        return 0;
+
+    c->failed = 1U;
+    c->initialized = 0U;
+    uint32_t cc = mmio_read32(c->registers, 0x14U);
+    if (cc & NVME_CC_EN)
+        mmio_write32(c->registers, 0x14U, cc & ~NVME_CC_EN);
+    if (!wait_ready(c, 0)) {
+        serial_write("VANTAOS_NVME_RECOVERY_QUIESCE_TIMEOUT\n");
+        return 0;
+    }
+
+    memset(c->admin_submission.virtual_address, 0, NVME_PAGE_SIZE);
+    memset(c->admin_completion.virtual_address, 0, NVME_PAGE_SIZE);
+    memset(c->io_submission.virtual_address, 0, NVME_PAGE_SIZE);
+    memset(c->io_completion.virtual_address, 0, NVME_PAGE_SIZE);
+    c->admin_tail = 0U;
+    c->admin_head = 0U;
+    c->admin_phase = 1U;
+    c->io_tail = 0U;
+    c->io_head = 0U;
+    c->io_phase = 1U;
+    c->next_command_id = 0U;
+    for (uint32_t i = 0U; i < NVME_IO_SLOTS; ++i) {
+        c->io_slots[i].active = 0U;
+        c->io_slots[i].completed = 0U;
+        c->io_slots[i].success = 0U;
+        c->io_slots[i].direct = 0U;
+        c->io_slots[i].page_count = 0U;
+    }
+
+    mmio_write32(c->registers, 0x24U,
+                 ((uint32_t)(c->queue_depth - 1U) << 16) |
+                 (uint32_t)(c->queue_depth - 1U));
+    mmio_write64(c->registers, 0x28U, c->admin_submission.physical_address);
+    mmio_write64(c->registers, 0x30U, c->admin_completion.physical_address);
+    *c->admin_submission_doorbell = 0U;
+    *c->admin_completion_doorbell = 0U;
+    *c->io_submission_doorbell = 0U;
+    *c->io_completion_doorbell = 0U;
+
+    c->failed = 0U;
+    c->initialized = 1U;
+    mmio_write32(c->registers, 0x14U,
+                 NVME_CC_EN | (6U << 16) | (4U << 20));
+    if (!wait_ready(c, 1))
+        goto failed;
+
+    nvme_command_t create_cq = {0};
+    create_cq.opcode = NVME_ADMIN_CREATE_IO_CQ;
+    create_cq.prp1 = c->io_completion.physical_address;
+    create_cq.command_dword10 =
+        1U | ((uint32_t)(c->queue_depth - 1U) << 16);
+    create_cq.command_dword11 = 1U;
+    if (!submit_command(c, 1, &create_cq, 0))
+        goto failed;
+
+    nvme_command_t create_sq = {0};
+    create_sq.opcode = NVME_ADMIN_CREATE_IO_SQ;
+    create_sq.prp1 = c->io_submission.physical_address;
+    create_sq.command_dword10 =
+        1U | ((uint32_t)(c->queue_depth - 1U) << 16);
+    create_sq.command_dword11 = 1U | (1U << 16);
+    if (!submit_command(c, 1, &create_sq, 0))
+        goto failed;
+
+    serial_write("VANTAOS_NVME_QUEUE_RECOVERY_OK\n");
+    return 1;
+
+failed:
+    c->failed = 1U;
+    c->initialized = 0U;
+    mmio_write32(c->registers, 0x14U, 0U);
+    if (!wait_ready(c, 0))
+        serial_write("VANTAOS_NVME_RECOVERY_DMA_RETAINED\n");
+    else
+        serial_write("VANTAOS_NVME_RECOVERY_RESTART_FAIL\n");
+    return 0;
 }
 
 static int identify(nvme_controller_t* c, uint32_t namespace_id,
@@ -417,19 +586,40 @@ static void prepare_io_command(nvme_controller_t* c, nvme_namespace_t* ns,
 static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
 {
     uint32_t completed = 0U;
-    uint32_t spins = 0U;
+    const uint64_t start_ms = timer_get_monotonic_ms();
+    uint64_t last_ms = start_ms;
+    uint32_t stalled_spins = 0U;
+    const uint32_t timeout_ms = NVME_COMMAND_TIMEOUT_MS;
     volatile nvme_completion_t* queue =
         (volatile nvme_completion_t*)c->io_completion.virtual_address;
-    while (completed < pending && spins < NVME_WAIT_LIMIT) {
+
+#ifdef VANTAOS_SELF_TEST
+    /*
+     * Exercise the in-flight abort path after the submission doorbell has
+     * been rung. The caller must reset/quiesce the controller before reusing
+     * any queue or PRP memory.
+     */
+    if (c->selftest_force_io_timeout) {
+        c->selftest_force_io_timeout = 0U;
+        c->failed = 1U;
+        serial_write("VANTAOS_NVME_SELFTEST_TIMEOUT_INJECTED\n");
+        return 0;
+    }
+#endif
+
+    while (completed < pending) {
+        if (nvme_wait_deadline_expired(start_ms, timeout_ms,
+                                       &last_ms, &stalled_spins))
+            break;
         if (mmio_read32(c->registers, 0x1CU) & NVME_CSTS_CFS) {
             c->failed = 1U;
             return 0;
         }
+
         nvme_completion_t completion;
         uint16_t status_phase = queue[c->io_head].status_phase;
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if ((status_phase & 1U) != c->io_phase) {
-            ++spins;
             __asm__ volatile ("pause");
             continue;
         }
@@ -440,7 +630,7 @@ static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
         completion.command_id = queue[c->io_head].command_id;
         completion.status_phase = status_phase;
         nvme_io_slot_t* found = 0;
-        for (uint32_t i = 0; i < NVME_IO_SLOTS; ++i) {
+        for (uint32_t i = 0U; i < NVME_IO_SLOTS; ++i) {
             nvme_io_slot_t* candidate = &c->io_slots[i];
             if (candidate->active && !candidate->completed &&
                 candidate->command_id == completion.command_id) {
@@ -453,16 +643,17 @@ static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
             return 0;
         }
         found->completed = 1U;
-        found->success = ((completion.status_phase >> 1) == 0U);
+        found->success = ((completion.status_phase >> 1U) == 0U);
         ++completed;
         c->io_head = (uint16_t)((c->io_head + 1U) % c->queue_depth);
-        if (c->io_head == 0U) c->io_phase ^= 1U;
+        if (c->io_head == 0U)
+            c->io_phase ^= 1U;
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         *c->io_completion_doorbell = c->io_head;
-        ++spins;
     }
     if (completed != pending) {
         c->failed = 1U;
+        serial_write("VANTAOS_NVME_IO_BATCH_TIMEOUT\n");
         return 0;
     }
     return 1;
@@ -475,7 +666,7 @@ static block_status_t namespace_transfer(nvme_namespace_t* ns, uint64_t lba,
     if (!ns || !ns->used || !buffer || count == 0U)
         return BLOCK_STATUS_INVALID;
     nvme_controller_t* c = ns->controller;
-    if (!c || !c->initialized || c->failed)
+    if (!c || !c->initialized)
         return BLOCK_STATUS_NOT_READY;
     if (lba >= ns->sector_count || (uint64_t)count > ns->sector_count - lba)
         return BLOCK_STATUS_OUT_OF_RANGE;
@@ -486,7 +677,17 @@ static block_status_t namespace_transfer(nvme_namespace_t* ns, uint64_t lba,
         return BLOCK_STATUS_INVALID;
 
     /* IRQ-save prevents same-CPU re-entry until this lock is preemption-aware. */
+    /*
+     * IRQ-save prevents local preemption/re-entry while queue state is held.
+     * timer_get_monotonic_ms() uses calibrated TSC time with IF clear, so
+     * controller deadlines still advance inside this critical section.
+     */
     uint64_t flags = spinlock_lock_irqsave(&c->io_lock);
+    if (c->failed) {
+        (void)nvme_recover_controller(c);
+        spinlock_unlock_irqrestore(&c->io_lock, flags);
+        return BLOCK_STATUS_IO_ERROR;
+    }
     block_status_t status = BLOCK_STATUS_OK;
     uint32_t transferred = 0U;
     uint8_t* user_buffer = (uint8_t*)buffer;
@@ -524,6 +725,8 @@ static block_status_t namespace_transfer(nvme_namespace_t* ns, uint64_t lba,
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         if (!complete_io_batch(c, pending)) {
             status = BLOCK_STATUS_IO_ERROR;
+            if (c->failed)
+                (void)nvme_recover_controller(c);
             break;
         }
         for (uint32_t i = 0; i < pending; ++i) {
@@ -576,15 +779,22 @@ static block_status_t namespace_write(block_device_t* block, uint64_t lba,
 static block_status_t namespace_flush(block_device_t* block)
 {
     nvme_namespace_t* ns = (nvme_namespace_t*)block->driver_data;
-    if (!ns || !ns->controller || ns->controller->failed)
+    if (!ns || !ns->controller || !ns->controller->initialized)
         return BLOCK_STATUS_NOT_READY;
     nvme_controller_t* c = ns->controller;
     /* IRQ-save prevents same-CPU re-entry until this lock is preemption-aware. */
+    /*
+     * IRQ-save prevents local preemption/re-entry while queue state is held.
+     * timer_get_monotonic_ms() uses calibrated TSC time with IF clear, so
+     * controller deadlines still advance inside this critical section.
+     */
     uint64_t flags = spinlock_lock_irqsave(&c->io_lock);
     nvme_command_t command = {0};
     command.opcode = NVME_IO_FLUSH;
     command.namespace_id = ns->namespace_id;
-    int ok = submit_command(c, 0, &command, 0);
+    int ok = !c->failed && submit_command(c, 0, &command, 0);
+    if (!ok && c->failed)
+        (void)nvme_recover_controller(c);
     spinlock_unlock_irqrestore(&c->io_lock, flags);
     return ok ? BLOCK_STATUS_OK : BLOCK_STATUS_IO_ERROR;
 }
@@ -688,6 +898,7 @@ static storage_probe_result_t nvme_probe(const struct pci_device* pci)
     uint64_t cap = mmio_read64(c->registers, 0x00U);
     uint32_t max_entries = (uint32_t)(cap & 0xFFFFU) + 1U;
     uint32_t timeout_units = (uint32_t)((cap >> 24) & 0xFFU);
+    c->timeout_ms = nvme_timeout_ms_from_cap(cap);
     uint32_t stride_shift = (uint32_t)((cap >> 32) & 0x0FU);
     uint32_t minimum_page_shift = (uint32_t)((cap >> 48) & 0x0FU);
     uint32_t command_sets = (uint32_t)((cap >> 37) & 0xFFU);
@@ -884,6 +1095,34 @@ static int nvme_run_io_selftest(void)
         test_controller->direct_dma_commands > direct_before;
     if (!direct_dma_used)
         ok = 0;
+
+    /*
+     * Inject a failure after an I/O batch is submitted. The first read must
+     * report an I/O error, while a second read must succeed after the driver
+     * has disabled the controller, waited for RDY=0, and recreated both queues.
+     */
+    int recovery_test_ok = test_controller != 0;
+    if (recovery_test_ok) {
+        test_controller->selftest_force_io_timeout = 1U;
+        block_status_t injected_status =
+            block_device_read(device, test_lba, test_sectors, actual);
+        recovery_test_ok = injected_status == BLOCK_STATUS_IO_ERROR &&
+            test_controller->initialized && !test_controller->failed;
+    }
+    if (recovery_test_ok) {
+        recovery_test_ok =
+            block_device_read(device, test_lba, test_sectors, actual) ==
+            BLOCK_STATUS_OK;
+        for (size_t i = 0U; i < test_bytes; ++i)
+            recovery_test_ok = recovery_test_ok && actual[i] == before[i];
+    }
+    if (recovery_test_ok)
+        serial_write("VANTAOS_NVME_QUEUE_RECOVERY_SELFTEST_OK\n");
+    else {
+        serial_write("VANTAOS_NVME_QUEUE_RECOVERY_SELFTEST_FAIL\n");
+        ok = 0;
+    }
+
     kfree(test_memory);
     if (direct_dma_used)
         serial_write("VANTAOS_NVME_DIRECT_DMA_OK\n");

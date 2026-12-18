@@ -420,11 +420,13 @@ int device_unbind(device_t* device)
     device_index = find_device_locked(device);
     driver_index = find_driver_locked(driver);
     if (device_index >= 0 && driver_index >= 0 &&
-        device->state == DEVICE_STATE_REMOVING &&
-        device->driver == driver &&
         devices[device_index].remove_active)
     {
-        if (removed)
+        int callback_preserved_contract =
+            device->state == DEVICE_STATE_REMOVING &&
+            device->driver == driver;
+
+        if (removed && callback_preserved_contract)
         {
             device->driver = 0;
             device->state = DEVICE_STATE_REGISTERED;
@@ -432,9 +434,12 @@ int device_unbind(device_t* device)
         else
         {
             /*
-             * Hardware quiescence was not proven. Keep the driver attached
-             * and prevent all future acquisitions; reclaim nothing here.
+             * Either hardware quiescence failed or the callback mutated
+             * registry-owned lifecycle fields. In both cases retain the
+             * original driver association and quarantine all resources.
              */
+            removed = 0;
+            device->driver = driver;
             device->state = DEVICE_STATE_QUARANTINED;
         }
         devices[device_index].remove_active = 0U;
@@ -532,6 +537,45 @@ uint32_t device_probe_all(void)
         device_release(device);
     }
     return bound;
+}
+
+static device_t* device_find_acquire_internal(device_bus_t bus,
+                                                    const char* name,
+                                                    int require_bound)
+{
+    uint64_t flags;
+    device_t* found = NULL;
+
+    if (!valid_name(name))
+        return NULL;
+
+    flags = spinlock_lock_irqsave(&device_lock);
+    for (uint32_t i = 0U; i < devices_used; ++i)
+    {
+        device_t* candidate = devices[i].device;
+        if (candidate->bus != bus || !same_name(candidate->name, name) ||
+            candidate->state == DEVICE_STATE_REMOVING ||
+            candidate->state == DEVICE_STATE_QUARANTINED ||
+            (require_bound && candidate->state != DEVICE_STATE_BOUND) ||
+            devices[i].references == UINT32_MAX)
+            continue;
+
+        ++devices[i].references;
+        found = candidate;
+        break;
+    }
+    spinlock_unlock_irqrestore(&device_lock, flags);
+    return found;
+}
+
+device_t* device_find_acquire(device_bus_t bus, const char* name)
+{
+    return device_find_acquire_internal(bus, name, 0);
+}
+
+device_t* device_find_bound_acquire(device_bus_t bus, const char* name)
+{
+    return device_find_acquire_internal(bus, name, 1);
 }
 
 uint32_t device_count(void)

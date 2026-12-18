@@ -54,6 +54,13 @@ static int usb_remove(device_t* device)
     return 1;
 }
 
+static int corrupt_remove(device_t* device)
+{
+    assert(device != NULL);
+    device->state = DEVICE_STATE_REGISTERED;
+    return 1;
+}
+
 int main(void)
 {
     device_t root = {
@@ -150,8 +157,11 @@ int main(void)
 
     assert(!device_unregister(&root)); /* A registered child still exists. */
     assert(!device_driver_unregister(&display_driver));
-    /* Active users pin a bound device against hardware teardown. */
-    assert(device_acquire_bound(&display));
+    assert(device_find_bound_acquire(DEVICE_BUS_PCI,
+                                     "pci0000:01:04.0") == &display);
+    assert(device_find_bound_acquire(DEVICE_BUS_PCI,
+                                     "pci0000:00:01.0") == NULL);
+    /* Lookup and reference acquisition are atomic against unbind. */
     assert(!device_unbind(&display));
     assert(display.state == DEVICE_STATE_REMOVING);
     assert(!device_acquire(&display));
@@ -224,5 +234,40 @@ int main(void)
     assert(!device_unregister(&quarantined));
     assert(!device_driver_unregister(&quarantine_driver));
     assert(remove_count == 2U);
+
+    /*
+     * A remove callback cannot rewrite registry-owned state to bypass the
+     * teardown transition. The registry quarantines and retains ownership.
+     */
+    device_t corrupted = {
+        .name = "test-corrupt-remove",
+        .bus = DEVICE_BUS_VIRTUAL,
+        .vendor_id = 0xCAFEU,
+        .device_id = 0x0002U
+    };
+    const device_id_t corrupt_ids[] = {{
+        .vendor_id = 0xCAFEU,
+        .device_id = 0x0002U,
+        .class_code = DEVICE_ID_ANY8,
+        .subclass = DEVICE_ID_ANY8,
+        .prog_if = DEVICE_ID_ANY8
+    }};
+    const device_driver_t corrupt_driver = {
+        .name = "test-corrupt-remove",
+        .bus = DEVICE_BUS_VIRTUAL,
+        .ids = corrupt_ids,
+        .id_count = 1U,
+        .probe = display_probe,
+        .remove = corrupt_remove
+    };
+    assert(device_register(&corrupted));
+    assert(device_driver_register(&corrupt_driver));
+    assert(device_bind(&corrupted, &corrupt_driver) == DEVICE_BIND_BOUND);
+    assert(!device_unbind(&corrupted));
+    assert(corrupted.state == DEVICE_STATE_QUARANTINED);
+    assert(corrupted.driver == &corrupt_driver);
+    assert(!device_acquire(&corrupted));
+    assert(!device_unregister(&corrupted));
+    assert(!device_driver_unregister(&corrupt_driver));
     return 0;
 }

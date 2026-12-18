@@ -954,6 +954,7 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
             continue;
         }
 
+        serial_write("VANTAOS_AHCI_IDENTIFY_OK\n");
         port->block.sector_count = port->sector_count;
         port->block.sector_size = AHCI_SECTOR_SIZE;
         port->block.flags = BLOCK_DEVICE_REMOVABLE |

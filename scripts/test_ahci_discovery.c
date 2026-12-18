@@ -165,7 +165,7 @@ int main(void)
     assert(find_calls == 2U);
 #ifdef AHCI_TEST_UNSAFE
     assert(size_calls == 0U);
-    assert(bar_calls == 0U);
+    assert(bar_calls == 1U); /* BAR is read, never sized or mapped. */
     assert(enable_calls == 0U);
     assert(write_calls == 0U);
     assert(map_calls == 0U);

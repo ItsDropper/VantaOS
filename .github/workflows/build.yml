@@ -352,6 +352,12 @@ jobs:
             scripts/test_barrier_api.c -o /tmp/vantaos-barrier-api-test
           /tmp/vantaos-barrier-api-test
 
+      - name: Test AHCI command FIS device register encoding
+        run: |
+          set -euo pipefail
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            scripts/test_ahci_fis.c -o /tmp/vantaos-ahci-fis-test
+          /tmp/vantaos-ahci-fis-test
       - name: Test AHCI PRDT descriptor builder
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -Iinclude \

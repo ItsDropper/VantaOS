@@ -283,6 +283,8 @@ static int ahci_stop_port(ahci_port_t* port)
         return 0;
 
     command = ahci_port_read(port, AHCI_PORT_CMD);
+    if (command == UINT32_MAX)
+        return 0;
     command &= ~AHCI_PCMD_FRE;
     ahci_port_write(port, AHCI_PORT_CMD, command);
     return ahci_wait_port(port, AHCI_PORT_CMD, AHCI_PCMD_FR, 0U, 5000U);
@@ -344,6 +346,8 @@ static int ahci_stop_all_ports(ahci_controller_t* controller)
 static int ahci_reset_controller(ahci_controller_t* controller)
 {
     uint32_t ghc = ahci_read32(controller->registers, AHCI_REG_GHC);
+    if (ghc == UINT32_MAX)
+        return 0;
     ahci_write32(controller->registers, AHCI_REG_GHC,
                  (ghc | AHCI_GHC_HR) & ~AHCI_GHC_IE);
     if (!ahci_wait_register(controller->registers, AHCI_REG_GHC,
@@ -351,6 +355,8 @@ static int ahci_reset_controller(ahci_controller_t* controller)
         return 0;
 
     ghc = ahci_read32(controller->registers, AHCI_REG_GHC);
+    if (ghc == UINT32_MAX)
+        return 0;
     ahci_write32(controller->registers, AHCI_REG_GHC,
                  (ghc | AHCI_GHC_AE) & ~AHCI_GHC_IE);
     return (ahci_read32(controller->registers, AHCI_REG_GHC) &
@@ -911,8 +917,10 @@ fail_restore:
     if (!(cap2 & AHCI_CAP2_BOH) && (command & 0x0004U))
         goto fail_unmap_full;
 
-    ahci_write32(full, AHCI_REG_GHC,
-                 ahci_read32(full, AHCI_REG_GHC) & ~AHCI_GHC_IE);
+    uint32_t ghc = ahci_read32(full, AHCI_REG_GHC);
+    if (ghc == UINT32_MAX)
+        goto fail_unmap_full;
+    ahci_write32(full, AHCI_REG_GHC, ghc & ~AHCI_GHC_IE);
     if (!ahci_stop_all_ports(controller))
     {
         if ((pci_read_config16(pci, 0x04U) & 0x0004U) &&

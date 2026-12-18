@@ -27,9 +27,9 @@ FAT32 uses the selected block_device_t for every partition-relative read and wri
 
 ## AHCI/SATA target
 
-AHCI now transfers firmware ownership through BOHC when available, refuses
-unsafe live controllers without a handoff path, performs bounded HBA/port
-startup and COMRESET, and registers supported LBA48/512-byte SATA disks after
+AHCI now transfers firmware ownership through BOHC when available and uses a
+strict port-engine/CI/SACT quiescence fallback when BOHC is absent. It performs
+bounded HBA/port startup and COMRESET, and registers supported LBA48/512-byte SATA disks after
 IDENTIFY. The polling command path uses constrained DMA pages for command
 lists, received FIS, command tables, and data. Reads and writes use one
 sector per DMA command; FLUSH CACHE EXT is preferred, with FLUSH CACHE as a supported fallback; disks

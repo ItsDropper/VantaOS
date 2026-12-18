@@ -283,6 +283,14 @@ static int ahci_stop_port(ahci_port_t* port)
     if (!ahci_wait_port(port, AHCI_PORT_CMD, AHCI_PCMD_CR, 0U, 5000U))
         return 0;
 
+    /*
+     * CR clear stops command-list fetches; also require every issued and
+     * NCQ-active command bit to be gone before the caller can release DMA.
+     */
+    if (!ahci_wait_port(port, AHCI_PORT_CI, UINT32_MAX, 0U, 5000U) ||
+        !ahci_wait_port(port, AHCI_PORT_SACT, UINT32_MAX, 0U, 5000U))
+        return 0;
+
     command = ahci_port_read(port, AHCI_PORT_CMD);
     if (command == UINT32_MAX)
         return 0;

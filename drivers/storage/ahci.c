@@ -82,6 +82,7 @@
 #define ATA_CMD_IDENTIFY     0xECU
 #define ATA_CMD_READ_DMA_EXT 0x25U
 #define ATA_CMD_WRITE_DMA_EXT 0x35U
+#define ATA_CMD_FLUSH         0xE7U
 #define ATA_CMD_FLUSH_EXT    0xEAU
 
 #define AHCI_SECTOR_SIZE     512U
@@ -148,6 +149,7 @@ typedef struct
     uint32_t command_slots;
     uint64_t sector_count;
     uint8_t supports_flush_ext;
+    uint8_t supports_flush;
     uint8_t online;
     uint8_t failed;
     spinlock_t io_lock;
@@ -677,6 +679,7 @@ static int ahci_identify(ahci_port_t* port)
                        ((uint64_t)identify[101] << 16) |
                        ((uint64_t)identify[102] << 32) |
                        ((uint64_t)identify[103] << 48);
+    uint16_t command_set_82 = identify[82];
     uint16_t command_set_83 = identify[83];
     uint16_t sector_info = identify[106];
 
@@ -694,6 +697,8 @@ static int ahci_identify(ahci_port_t* port)
     port->sector_count = sectors;
     port->supports_flush_ext =
         (command_set_83 & (1U << 13)) != 0U;
+    port->supports_flush = port->supports_flush_ext ||
+                           (command_set_82 & (1U << 12)) != 0U;
     return 1;
 }
 
@@ -761,11 +766,13 @@ static block_status_t ahci_block_flush(block_device_t* device)
     ahci_port_t* port = (ahci_port_t*)device->driver_data;
     if (!port || !port->online || port->failed)
         return BLOCK_STATUS_NOT_READY;
-    if (!port->supports_flush_ext)
+    if (!port->supports_flush)
         return BLOCK_STATUS_UNSUPPORTED;
 
     uint64_t flags = spinlock_lock_irqsave(&port->io_lock);
-    int ok = ahci_issue_command(port, ATA_CMD_FLUSH_EXT, 0U, 0U, 0, 0U);
+    uint8_t flush_command = port->supports_flush_ext ?
+                            ATA_CMD_FLUSH_EXT : ATA_CMD_FLUSH;
+    int ok = ahci_issue_command(port, flush_command, 0U, 0U, 0, 0U);
     spinlock_unlock_irqrestore(&port->io_lock, flags);
     return ok ? BLOCK_STATUS_OK : BLOCK_STATUS_IO_ERROR;
 }
@@ -1056,7 +1063,7 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
         port->block.sector_count = port->sector_count;
         port->block.sector_size = AHCI_SECTOR_SIZE;
         port->block.flags = BLOCK_DEVICE_TRANSPORT_AHCI |
-            (port->supports_flush_ext ? 0U : BLOCK_DEVICE_READ_ONLY);
+            (port->supports_flush ? 0U : BLOCK_DEVICE_READ_ONLY);
         port->block.ops = &ahci_block_ops;
         port->block.driver_data = port;
         port->block.parent_device = (device_t*)&controller->pci->core;

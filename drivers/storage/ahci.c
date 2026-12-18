@@ -858,13 +858,19 @@ static int ahci_prepare_controller(const struct pci_device* pci,
         bar == 0U || is_io || (is_64bit != 0 && is_64bit != 1) ||
         (bar & (AHCI_ABAR_ALIGNMENT - 1U)) != 0U ||
         (is_64bit == 0 && bar > UINT32_MAX - AHCI_ABAR_PORT_BASE))
+    {
+        serial_write("VANTAOS_AHCI_REJECT_BAR\n");
         return 0;
+    }
 
     if (!(command & 0x0004U))
     {
         if (!ahci_measure_bar_when_quiescent(pci, command, &bar_size) ||
             !ahci_pci_abar_valid(bar, bar_size, is_io, is_64bit))
+        {
+            serial_write("VANTAOS_AHCI_REJECT_BAR_SIZE\n");
             return 0;
+        }
         sized = 1;
     }
     else if (!(command & 0x0002U))
@@ -879,7 +885,10 @@ static int ahci_prepare_controller(const struct pci_device* pci,
     global = (volatile uint8_t*)mmio_map_region(
         bar, (size_t)AHCI_ABAR_PROBE_SIZE);
     if (!global)
+    {
+        serial_write("VANTAOS_AHCI_REJECT_GLOBAL_MMIO\n");
         goto fail_restore;
+    }
 
     cap = ahci_read32(global, AHCI_REG_CAP);
     cap2 = ahci_read32(global, AHCI_REG_CAP2);
@@ -898,10 +907,14 @@ static int ahci_prepare_controller(const struct pci_device* pci,
         required_span - 1U > UINT64_MAX - bar ||
         (is_64bit == 0 && required_span - 1U > UINT32_MAX - bar) ||
         (sized && bar_size < required_span))
+    {
+        serial_write("VANTAOS_AHCI_REJECT_CAPABILITY\n");
         goto fail_unmap_global;
+    }
 
     if (!mmio_unmap_region((void*)global, (size_t)AHCI_ABAR_PROBE_SIZE))
     {
+        serial_write("VANTAOS_AHCI_REJECT_GLOBAL_UNMAP\n");
         if (!(command & 0x0002U))
             pci_write_config16(pci, 0x04U, command);
         return 0;
@@ -925,7 +938,10 @@ fail_restore:
 #else
     full = (volatile uint8_t*)mmio_map_region(bar, (size_t)required_span);
     if (!full)
+    {
+        serial_write("VANTAOS_AHCI_REJECT_FULL_MMIO\n");
         goto fail_restore;
+    }
 
     *controller = (ahci_controller_t){0};
     controller->pci = pci;
@@ -936,22 +952,34 @@ fail_restore:
     controller->port_count = port_count;
 
     if (!ahci_firmware_handoff(controller))
+    {
+        serial_write("VANTAOS_AHCI_REJECT_FIRMWARE_HANDOFF\n");
         goto fail_unmap_full;
+    }
 
     /*
      * Without BOHC, an already-enabled bus master has no safe ownership
      * transfer mechanism. Refuse rather than reset or steal a live HBA.
      */
     if (!(cap2 & AHCI_CAP2_BOH) && (command & 0x0004U))
+    {
+        serial_write("VANTAOS_AHCI_REJECT_NO_HANDOFF_WITH_BUSMASTER\n");
         goto fail_unmap_full;
+    }
 
     ghc = ahci_read32(full, AHCI_REG_GHC);
     if (ghc == UINT32_MAX)
+    {
+        serial_write("VANTAOS_AHCI_REJECT_GHC_READ\n");
         goto fail_unmap_full;
+    }
     ahci_write32(full, AHCI_REG_GHC,
                  (ghc | AHCI_GHC_AE) & ~AHCI_GHC_IE);
     if (!(ahci_read32(full, AHCI_REG_GHC) & AHCI_GHC_AE))
+    {
+        serial_write("VANTAOS_AHCI_REJECT_ENABLE\n");
         goto fail_unmap_full;
+    }
     if (!ahci_stop_all_ports(controller))
     {
         if ((pci_read_config16(pci, 0x04U) & 0x0004U) &&
@@ -960,15 +988,22 @@ fail_restore:
             serial_write("VANTAOS_AHCI_DMA_RETAINED_HANDOFF_FAIL\n");
             return -1;
         }
+        serial_write("VANTAOS_AHCI_REJECT_PORT_QUIESCE\n");
         goto fail_unmap_full;
     }
 
     if ((pci_read_config16(pci, 0x04U) & 0x0004U) &&
         !pci_disable_bus_mastering(pci))
+    {
+        serial_write("VANTAOS_AHCI_REJECT_BUSMASTER_DISABLE\n");
         goto fail_unmap_full;
+    }
 
     if (!ahci_reset_controller(controller))
+    {
+        serial_write("VANTAOS_AHCI_REJECT_HBA_RESET\n");
         goto fail_unmap_full;
+    }
 
     return 1;
 

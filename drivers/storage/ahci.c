@@ -966,10 +966,7 @@ fail_restore:
      * transfer mechanism. Refuse rather than reset or steal a live HBA.
      */
     if (!(cap2 & AHCI_CAP2_BOH) && (command & 0x0004U))
-    {
-        serial_write("VANTAOS_AHCI_REJECT_NO_HANDOFF_WITH_BUSMASTER\n");
-        goto fail_unmap_full;
-    }
+        serial_write("VANTAOS_AHCI_HANDOFF_NO_BOH_REQUIRES_ENGINE_QUIESCE\n");
 
     ghc = ahci_read32(full, AHCI_REG_GHC);
     if (ghc == UINT32_MAX)

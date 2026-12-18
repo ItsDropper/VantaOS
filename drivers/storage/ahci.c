@@ -374,6 +374,81 @@ static void ahci_release_port_dma(ahci_port_t* port)
     dma_free_page(&port->command_list);
 }
 
+static int ahci_port_link_ready(ahci_controller_t* controller,
+                                  uint32_t number)
+{
+    uint32_t base = AHCI_PORT_BASE + number * AHCI_PORT_SIZE;
+    uint32_t command = ahci_read32(controller->registers,
+                                   base + AHCI_PORT_CMD);
+    uint32_t status;
+
+    if (controller->cap & AHCI_CAP_SSS)
+    {
+        command |= AHCI_PCMD_SUD;
+        ahci_write32(controller->registers, base + AHCI_PORT_CMD, command);
+    }
+
+    status = ahci_read32(controller->registers, base + AHCI_PORT_SSTS);
+    if ((status & AHCI_SSTS_DET_MASK) == 1U)
+    {
+        uint32_t control = ahci_read32(controller->registers,
+                                       base + AHCI_PORT_SCTL);
+        ahci_write32(controller->registers, base + AHCI_PORT_SCTL,
+                     (control & ~0x0FU) | 1U);
+
+        uint64_t start = timer_get_monotonic_ms();
+        uint64_t last = start;
+        uint32_t stalled = 0U;
+        while (timer_get_monotonic_ms() - start < 1U)
+        {
+            uint64_t now = timer_get_monotonic_ms();
+            if (now == last)
+            {
+                if (++stalled >= AHCI_WAIT_FALLBACK_SPINS)
+                    break;
+            }
+            else
+            {
+                last = now;
+                stalled = 0U;
+            }
+            __asm__ volatile ("pause" ::: "memory");
+        }
+
+        ahci_write32(controller->registers, base + AHCI_PORT_SCTL,
+                     control & ~0x0FU);
+        start = timer_get_monotonic_ms();
+        last = start;
+        stalled = 0U;
+        for (;;)
+        {
+            status = ahci_read32(controller->registers,
+                                 base + AHCI_PORT_SSTS);
+            if ((status & AHCI_SSTS_DET_MASK) == 3U &&
+                (status & AHCI_SSTS_IPM_MASK) == AHCI_SSTS_IPM_ACTIVE)
+                return 1;
+
+            uint64_t now = timer_get_monotonic_ms();
+            if (now - start >= 5000U)
+                return 0;
+            if (now == last)
+            {
+                if (++stalled >= AHCI_WAIT_FALLBACK_SPINS)
+                    return 0;
+            }
+            else
+            {
+                last = now;
+                stalled = 0U;
+            }
+            __asm__ volatile ("pause" ::: "memory");
+        }
+    }
+
+    return (status & AHCI_SSTS_DET_MASK) == 3U &&
+           (status & AHCI_SSTS_IPM_MASK) == AHCI_SSTS_IPM_ACTIVE;
+}
+
 static int ahci_start_port(ahci_controller_t* controller, uint32_t number,
                            ahci_port_t* port)
 {
@@ -870,13 +945,11 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
     {
         if (!(controller->implemented_ports & (1U << i)))
             continue;
-        uint32_t status = ahci_read32(controller->registers,
-            AHCI_PORT_BASE + i * AHCI_PORT_SIZE + AHCI_PORT_SSTS);
+        if (!ahci_port_link_ready(controller, i))
+            continue;
         uint32_t signature = ahci_read32(controller->registers,
             AHCI_PORT_BASE + i * AHCI_PORT_SIZE + AHCI_PORT_SIG);
-        if ((status & AHCI_SSTS_DET_MASK) != 3U ||
-            (status & AHCI_SSTS_IPM_MASK) != AHCI_SSTS_IPM_ACTIVE ||
-            signature != AHCI_SIG_ATA)
+        if (signature != AHCI_SIG_ATA)
             continue;
         if (found >= AHCI_MAX_PORTS)
             break;

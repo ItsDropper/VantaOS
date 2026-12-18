@@ -918,7 +918,7 @@ fail_restore:
     if (!(cap2 & AHCI_CAP2_BOH) && (command & 0x0004U))
         goto fail_unmap_full;
 
-    uint32_t ghc = ahci_read32(full, AHCI_REG_GHC);
+    ghc = ahci_read32(full, AHCI_REG_GHC);
     if (ghc == UINT32_MAX)
         goto fail_unmap_full;
     ahci_write32(full, AHCI_REG_GHC, ghc & ~AHCI_GHC_IE);

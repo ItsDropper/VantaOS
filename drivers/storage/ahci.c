@@ -423,9 +423,12 @@ static int ahci_port_link_ready(ahci_controller_t* controller,
     status = ahci_read32(controller->registers, base + AHCI_PORT_SSTS);
     if (status == UINT32_MAX)
         return 0;
+    /*
+     * Re-train every present link after HBA reset. This also forces a fresh
+     * signature FIS so PxSIG is valid instead of retaining a stale value.
+     */
     if ((status & AHCI_SSTS_DET_MASK) == 1U ||
-        ((status & AHCI_SSTS_DET_MASK) == 3U &&
-         (status & AHCI_SSTS_IPM_MASK) != AHCI_SSTS_IPM_ACTIVE))
+        (status & AHCI_SSTS_DET_MASK) == 3U)
     {
         uint32_t control = ahci_read32(controller->registers,
                                        base + AHCI_PORT_SCTL);
@@ -455,6 +458,8 @@ static int ahci_port_link_ready(ahci_controller_t* controller,
 
         ahci_write32(controller->registers, base + AHCI_PORT_SCTL,
                      control & ~0x0FU);
+        if (number == 0U)
+            serial_write("VANTAOS_AHCI_PORT0_COMRESET_ISSUED\n");
         start = timer_get_monotonic_ms();
         last = start;
         stalled = 0U;

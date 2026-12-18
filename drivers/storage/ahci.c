@@ -423,9 +423,20 @@ static int ahci_port_link_ready(ahci_controller_t* controller,
     status = ahci_read32(controller->registers, base + AHCI_PORT_SSTS);
     if (status == UINT32_MAX)
         return 0;
+
     /*
-     * Re-train every present link after HBA reset. This also forces a fresh
-     * signature FIS so PxSIG is valid instead of retaining a stale value.
+     * A running PHY with a valid PxSIG has already completed device
+     * signature discovery. Preserve that state: an unnecessary COMRESET
+     * can strand firmware/emulator links whose signature was already valid.
+     */
+    if ((status & AHCI_SSTS_DET_MASK) == 3U &&
+        (status & AHCI_SSTS_IPM_MASK) == AHCI_SSTS_IPM_ACTIVE &&
+        ahci_read32(controller->registers, base + AHCI_PORT_SIG) != UINT32_MAX)
+        return 1;
+
+    /*
+     * A reset is needed only when the link is present but its signature FIS
+     * has not arrived. Wait for both PHY readiness and a valid PxSIG below.
      */
     if ((status & AHCI_SSTS_DET_MASK) == 1U ||
         (status & AHCI_SSTS_DET_MASK) == 3U)
@@ -1038,10 +1049,24 @@ fail_restore:
         goto fail_unmap_full;
     }
 
-    if (!ahci_reset_controller(controller))
+    /*
+     * With BOH, firmware ownership was explicitly transferred and a clean
+     * HBA reset is appropriate. Without BOH, we cannot negotiate ownership;
+     * after proving every port engine quiescent and disabling PCI bus
+     * mastering, preserve the controller's live PHY state instead of
+     * resetting it underneath attached devices.
+     */
+    if (cap2 & AHCI_CAP2_BOH)
     {
-        serial_write("VANTAOS_AHCI_REJECT_HBA_RESET\n");
-        goto fail_unmap_full;
+        if (!ahci_reset_controller(controller))
+        {
+            serial_write("VANTAOS_AHCI_REJECT_HBA_RESET\n");
+            goto fail_unmap_full;
+        }
+    }
+    else
+    {
+        serial_write("VANTAOS_AHCI_HBA_RESET_SKIPPED_NO_BOH_QUIESCED\n");
     }
 
     return 1;

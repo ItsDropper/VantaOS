@@ -465,7 +465,9 @@ static int ahci_issue_command(ahci_port_t* port, uint8_t command,
         (data_bytes != 0U && !dma_page_is_valid_for_device(
             &ahci_dma_device, &port->data)))
         return 0;
-    if (!ahci_wait_port(port, AHCI_PORT_CI, bit, 0U, 1000U))
+    if (!ahci_wait_port(port, AHCI_PORT_CI, bit, 0U, 1000U) ||
+        !ahci_wait_port(port, AHCI_PORT_TFD,
+                        AHCI_TFD_BSY | AHCI_TFD_DRQ, 0U, 1000U))
         return 0;
 
     memset(&headers[AHCI_COMMAND_SLOT], 0, sizeof(headers[0]));
@@ -522,7 +524,8 @@ static int ahci_issue_command(ahci_port_t* port, uint8_t command,
         if (!(active & bit))
         {
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
-            if (task_file & (AHCI_TFD_ERR | AHCI_TFD_DF))
+            if (task_file & (AHCI_TFD_BSY | AHCI_TFD_DRQ |
+                             AHCI_TFD_ERR | (1U << 5)))
             {
                 port->failed = 1U;
                 return 0;
@@ -957,8 +960,7 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
         serial_write("VANTAOS_AHCI_IDENTIFY_OK\n");
         port->block.sector_count = port->sector_count;
         port->block.sector_size = AHCI_SECTOR_SIZE;
-        port->block.flags = BLOCK_DEVICE_REMOVABLE |
-                            BLOCK_DEVICE_TRANSPORT_AHCI;
+        port->block.flags = BLOCK_DEVICE_TRANSPORT_AHCI;
         port->block.ops = &ahci_block_ops;
         port->block.driver_data = port;
         port->block.parent_device = (device_t*)&controller->pci->core;

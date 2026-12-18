@@ -569,41 +569,46 @@ static int ahci_start_port(ahci_controller_t* controller, uint32_t number,
     ahci_port_write(port, AHCI_PORT_SERR, UINT32_MAX);
     ahci_port_write(port, AHCI_PORT_IE, 0U);
 
-    command = ahci_port_read(port, AHCI_PORT_CMD);
+    /* Defer both engines until PCI bus mastering is enabled. */
+    return 1;
+}
+
+static int ahci_start_port_engine(ahci_controller_t* controller,
+                                  ahci_port_t* port)
+{
+    uint32_t command = ahci_port_read(port, AHCI_PORT_CMD);
+    if (command == UINT32_MAX || port->failed ||
+        !port->command_list.virtual_address ||
+        !port->received_fis.virtual_address ||
+        !port->command_table.virtual_address ||
+        !port->data.virtual_address)
+        return 0;
+
     command |= AHCI_PCMD_FRE;
     if (controller->cap & AHCI_CAP_SSS)
         command |= AHCI_PCMD_SUD;
     ahci_port_write(port, AHCI_PORT_CMD, command);
     if (!ahci_wait_port(port, AHCI_PORT_CMD, AHCI_PCMD_FR,
                         AHCI_PCMD_FR, 1000U))
-    {
-        port->failed = 1U;
-        if (ahci_stop_port(port))
-        {
-            ahci_release_port_dma(port);
-            return 0;
-        }
-        serial_write("VANTAOS_AHCI_DMA_RETAINED_PORT_START_FAIL\n");
-        return -1;
-    }
+        goto fail;
 
     command = ahci_port_read(port, AHCI_PORT_CMD);
-    command |= AHCI_PCMD_ST;
-    ahci_port_write(port, AHCI_PORT_CMD, command);
-    if (!ahci_wait_port(port, AHCI_PORT_CMD, AHCI_PCMD_CR,
-                        AHCI_PCMD_CR, 1000U))
+    if (command == UINT32_MAX)
+        goto fail;
+    ahci_port_write(port, AHCI_PORT_CMD, command | AHCI_PCMD_ST);
+    if (ahci_wait_port(port, AHCI_PORT_CMD, AHCI_PCMD_CR,
+                       AHCI_PCMD_CR, 1000U))
+        return 1;
+
+fail:
+    port->failed = 1U;
+    if (ahci_stop_port(port))
     {
-        port->failed = 1U;
-        if (ahci_stop_port(port))
-            ahci_release_port_dma(port);
-        else
-        {
-            serial_write("VANTAOS_AHCI_DMA_RETAINED_PORT_START_FAIL\n");
-            return -1;
-        }
+        ahci_release_port_dma(port);
         return 0;
     }
-    return 1;
+    serial_write("VANTAOS_AHCI_DMA_RETAINED_PORT_START_FAIL\n");
+    return -1;
 }
 
 static int ahci_issue_command(ahci_port_t* port, uint8_t command,
@@ -1175,7 +1180,7 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
         if (started > 0)
         {
             if (i == 0U)
-                serial_write("VANTAOS_AHCI_PORT0_ENGINE_STARTED\n");
+                serial_write("VANTAOS_AHCI_PORT0_DMA_PREPARED\n");
             ++found;
         }
         else if (i == 0U)
@@ -1228,6 +1233,26 @@ static int ahci_initialize_controller(ahci_controller_t* controller)
     }
     controller->bus_master_enabled = 1U;
     serial_write("VANTAOS_AHCI_BUSMASTER_ENABLED\n");
+
+    /*
+     * Do not start PxCMD.FRE/ST while PCI command.BME is clear. Some HBAs
+     * attempt their first DMA fetch immediately when the engine starts and
+     * do not retry it merely because bus mastering is enabled afterwards.
+     */
+    for (uint32_t i = 0U; i < controller->port_count; ++i)
+    {
+        ahci_port_t* port = &controller->ports[i];
+        if (!port->command_list.virtual_address || port->failed)
+            continue;
+        int started = ahci_start_port_engine(controller, port);
+        if (started < 0)
+        {
+            serial_write("VANTAOS_AHCI_DMA_RETAINED_ENGINE_START_FAIL\n");
+            return -1;
+        }
+        if (started > 0 && i == 0U)
+            serial_write("VANTAOS_AHCI_PORT0_ENGINE_STARTED\n");
+    }
 
     for (uint32_t i = 0U; i < controller->port_count; ++i)
     {

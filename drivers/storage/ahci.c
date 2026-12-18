@@ -275,6 +275,8 @@ static int ahci_wait_port(ahci_port_t* port, uint32_t offset,
 static int ahci_stop_port(ahci_port_t* port)
 {
     uint32_t command = ahci_port_read(port, AHCI_PORT_CMD);
+    if (command == UINT32_MAX)
+        return 0;
     command &= ~AHCI_PCMD_ST;
     ahci_port_write(port, AHCI_PORT_CMD, command);
     if (!ahci_wait_port(port, AHCI_PORT_CMD, AHCI_PCMD_CR, 0U, 5000U))
@@ -292,6 +294,8 @@ static int ahci_firmware_handoff(ahci_controller_t* controller)
         return 1;
 
     uint32_t bohc = ahci_read32(controller->registers, AHCI_REG_BOHC);
+    if (bohc == UINT32_MAX)
+        return 0;
     ahci_write32(controller->registers, AHCI_REG_BOHC,
                  (bohc & (1U << 2)) | AHCI_BOHC_OOS);
 
@@ -381,6 +385,8 @@ static int ahci_port_link_ready(ahci_controller_t* controller,
     uint32_t command = ahci_read32(controller->registers,
                                    base + AHCI_PORT_CMD);
     uint32_t status;
+    if (command == UINT32_MAX)
+        return 0;
 
     if (controller->cap & AHCI_CAP_SSS)
     {
@@ -389,10 +395,14 @@ static int ahci_port_link_ready(ahci_controller_t* controller,
     }
 
     status = ahci_read32(controller->registers, base + AHCI_PORT_SSTS);
+    if (status == UINT32_MAX)
+        return 0;
     if ((status & AHCI_SSTS_DET_MASK) == 1U)
     {
         uint32_t control = ahci_read32(controller->registers,
                                        base + AHCI_PORT_SCTL);
+        if (control == UINT32_MAX)
+            return 0;
         ahci_write32(controller->registers, base + AHCI_PORT_SCTL,
                      (control & ~0x0FU) | 1U);
 
@@ -457,7 +467,9 @@ static int ahci_start_port(ahci_controller_t* controller, uint32_t number,
     uint32_t signature = ahci_read32(controller->registers, base + AHCI_PORT_SIG);
     uint32_t command = ahci_read32(controller->registers, base + AHCI_PORT_CMD);
 
-    if ((status & AHCI_SSTS_DET_MASK) != 3U ||
+    if (status == UINT32_MAX || signature == UINT32_MAX ||
+        command == UINT32_MAX ||
+        (status & AHCI_SSTS_DET_MASK) != 3U ||
         (status & AHCI_SSTS_IPM_MASK) != AHCI_SSTS_IPM_ACTIVE ||
         signature != AHCI_SIG_ATA)
         return 0;

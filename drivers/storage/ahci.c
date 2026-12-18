@@ -757,6 +757,14 @@ static int ahci_prepare_controller(const struct pci_device* pci,
          pci_read_config16(pci, 0x04U) != command))
         return 0;
     return 2;
+
+fail_unmap_global:
+    mmio_unmap_region((void*)global, (size_t)AHCI_ABAR_PORT_BASE);
+    global = 0;
+fail_restore:
+    if (!(command & 0x0002U))
+        pci_write_config16(pci, 0x04U, command);
+    return 0;
 #else
     full = (volatile uint8_t*)mmio_map_region(bar, (size_t)required_span);
     if (!full)

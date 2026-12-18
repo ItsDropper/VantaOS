@@ -636,6 +636,7 @@ static int ahci_issue_command(ahci_port_t* port, uint8_t command,
 
     memset(&headers[AHCI_COMMAND_SLOT], 0, sizeof(headers[0]));
     memset(table, 0, sizeof(*table));
+    serial_write("VANTAOS_AHCI_COMMAND_MEMORY_CLEARED\\n");
     headers[AHCI_COMMAND_SLOT].flags = (uint16_t)(5U | (write ? (1U << 6) : 0U));
     headers[AHCI_COMMAND_SLOT].prdt_length = data_bytes ? 1U : 0U;
     headers[AHCI_COMMAND_SLOT].table_base_low =
@@ -671,6 +672,9 @@ static int ahci_issue_command(ahci_port_t* port, uint8_t command,
     ahci_port_write(port, AHCI_PORT_SERR, UINT32_MAX);
     __atomic_thread_fence(__ATOMIC_RELEASE);
     ahci_port_write(port, AHCI_PORT_CI, bit);
+    serial_write("VANTAOS_AHCI_COMMAND_DOORBELL_WRITTEN\\n");
+    ahci_log_hex32("VANTAOS_AHCI_COMMAND_CI_AFTER_DOORBELL=",
+                   ahci_port_read(port, AHCI_PORT_CI));
 
     uint64_t start = timer_get_monotonic_ms();
     uint64_t last = start;

@@ -675,6 +675,35 @@ static const block_device_ops_t ahci_block_ops = {
     .flush = ahci_block_flush
 };
 
+static int ahci_measure_bar_when_quiescent(const struct pci_device* pci,
+                                                uint16_t command,
+                                                uint64_t* size_out)
+{
+    if (!pci || !size_out || (command & 0x0004U))
+        return 0;
+
+    if (ahci_pci_bar_sizing_allowed(command))
+        return pci_get_bar_size(pci, 5U, size_out);
+
+    /*
+     * A function with bus mastering disabled cannot issue new DMA. Temporarily
+     * disable all PCI decode bits so BAR sizing is legal, then restore and
+     * verify the exact command word before touching the HBA.
+     */
+    uint16_t disabled = (uint16_t)(command & ~0x0007U);
+    if (!pci_write_config16(pci, 0x04U, disabled) ||
+        pci_read_config16(pci, 0x04U) != disabled)
+    {
+        pci_write_config16(pci, 0x04U, command);
+        return 0;
+    }
+
+    int sized = pci_get_bar_size(pci, 5U, size_out);
+    int restored = pci_write_config16(pci, 0x04U, command) &&
+                   pci_read_config16(pci, 0x04U) == command;
+    return sized && restored;
+}
+
 static int ahci_prepare_controller(const struct pci_device* pci,
                                   ahci_controller_t* controller)
 {
@@ -705,18 +734,17 @@ static int ahci_prepare_controller(const struct pci_device* pci,
         (is_64bit == 0 && bar > UINT32_MAX - AHCI_ABAR_PORT_BASE))
         return 0;
 
-    if (ahci_pci_bar_sizing_allowed(command))
+    if (!(command & 0x0004U))
     {
-        if (!pci_get_bar_size(pci, 5U, &bar_size) ||
+        if (!ahci_measure_bar_when_quiescent(pci, command, &bar_size) ||
             !ahci_pci_abar_valid(bar, bar_size, is_io, is_64bit))
             return 0;
         sized = 1;
     }
     else if (!(command & 0x0002U))
     {
-        /* Do not resize a live BAR; memory decode may be enabled safely. */
-        if (command & 0x0004U)
-            return 0;
+        /* Bus mastering without MMIO decode cannot be handed off safely. */
+        return 0;
     }
 
     if (!(command & 0x0002U) && !pci_enable_memory_space(pci))

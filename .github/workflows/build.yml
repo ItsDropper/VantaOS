@@ -1290,6 +1290,62 @@ jobs:
           grep -qx 'VANTAOS_FAT32_WRITE_OK' /tmp/nvme-fat32-persisted.txt
           echo "NVMe-only FAT32 operations and reboot persistence passed."
 
+      - name: AHCI SATA filesystem integration and reboot persistence
+        if: steps.scope.outputs.full == '1' || steps.scope.outputs.nvme == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A disposable raw FAT32 image is exposed only through an AHCI SATA port.
+          cp nvme-fat32-template.img ahci-fat32.img
+          for boot in 1 2; do
+            log="ahci-fat32-boot-${boot}.log"
+            set +e
+            timeout 35s qemu-system-x86_64 \
+              -machine pc \
+              -smp 2 \
+              -m 512M \
+              -device ich9-ahci,id=ahci \
+              -drive file=VantaOS.iso,media=cdrom,format=raw \
+              -drive file=ahci-fat32.img,if=none,id=ahcifs,format=raw \
+              -device ide-hd,drive=ahcifs,bus=ahci.0 \
+              -boot order=d \
+              -display none \
+              -serial "file:${log}" \
+              -monitor none \
+              -no-reboot
+            result=$?
+            set -e
+            if [ "$result" -ne 124 ]; then
+              echo "AHCI SATA filesystem QEMU exited early (boot $boot, exit $result)."
+              cat "$log" 2>/dev/null || true
+              exit 1
+            fi
+            sleep 1
+            for marker in VANTAOS_AHCI_CONTROLLER_READY VANTAOS_AHCI_IDENTIFY_OK \
+                          VANTAOS_AHCI_PORT_ONLINE VANTAOS_FAT32_BACKEND_AHCI_OK \
+                          VANTAOS_FAT32_BLOCK_DEVICE_MOUNT_OK VANTAOS_FAT32_WRITE_READBACK_OK \
+                          VANTAOS_FAT32_MULTICLUSTER_IO_OK VANTAOS_FILESYSTEM_MUTATION_OK; do
+              if ! grep -q "$marker" "$log"; then
+                echo "Missing AHCI-backed filesystem assertion '$marker' on boot $boot."
+                cat "$log" 2>/dev/null || true
+                exit 1
+              fi
+            done
+            if grep -Eq '^VANTAOS_(AHCI|FAT32|FILESYSTEM)_[A-Z0-9_]*_FAIL' "$log"; then
+              echo "AHCI-backed filesystem self-test failed on boot $boot."
+              cat "$log"
+              exit 1
+            fi
+            if [ "$boot" -eq 2 ] && ! grep -q 'VANTAOS_FAT32_REBOOT_PERSIST_OK' "$log"; then
+              echo "AHCI-backed FAT32 write did not survive reboot."
+              cat "$log"
+              exit 1
+            fi
+          done
+          mcopy -i ahci-fat32.img ::/VNTTEST.TXT /tmp/ahci-fat32-persisted.txt
+          grep -qx 'VANTAOS_FAT32_WRITE_OK' /tmp/ahci-fat32-persisted.txt
+          echo "AHCI SATA IDENTIFY, read/write, filesystem mutation and reboot persistence passed."
+
       - name: Missing-storage and malformed-partition fallback tests
         if: steps.scope.outputs.full == '1' || steps.scope.outputs.nvme == '1'
         shell: bash

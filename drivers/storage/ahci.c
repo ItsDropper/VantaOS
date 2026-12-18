@@ -624,6 +624,7 @@ static int ahci_issue_command(ahci_port_t* port, uint8_t command,
         if (interrupt_status & AHCI_PIS_TFES)
         {
             port->failed = 1U;
+            serial_write("VANTAOS_AHCI_COMMAND_TASKFILE_ERROR\n");
             return 0;
         }
         if (!(active & bit))
@@ -633,6 +634,14 @@ static int ahci_issue_command(ahci_port_t* port, uint8_t command,
                              AHCI_TFD_ERR | AHCI_TFD_DF))
             {
                 port->failed = 1U;
+                serial_write("VANTAOS_AHCI_COMMAND_TASKFILE_ERROR\n");
+                return 0;
+            }
+            if (data_bytes != 0U &&
+                headers[AHCI_COMMAND_SLOT].transferred_bytes != data_bytes)
+            {
+                port->failed = 1U;
+                serial_write("VANTAOS_AHCI_COMMAND_SHORT_TRANSFER\n");
                 return 0;
             }
             return 1;
@@ -660,6 +669,7 @@ static int ahci_issue_command(ahci_port_t* port, uint8_t command,
      * DMA allocation for this port and makes the block device unavailable.
      */
     port->failed = 1U;
+    serial_write("VANTAOS_AHCI_COMMAND_TIMEOUT\n");
     if (ahci_stop_port(port))
     {
         port->online = 0U;

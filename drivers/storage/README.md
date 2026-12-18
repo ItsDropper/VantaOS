@@ -32,7 +32,8 @@ unsafe live controllers without a handoff path, performs bounded HBA/port
 startup and COMRESET, and registers supported LBA48/512-byte SATA disks after
 IDENTIFY. The polling command path uses constrained DMA pages for command
 lists, received FIS, command tables, and data. Reads and writes use one
-sector per DMA command; FLUSH CACHE EXT is required for writable registration.
+sector per DMA command; FLUSH CACHE EXT is preferred, with FLUSH CACHE as a supported fallback; disks
+without either durable-flush command are registered read-only.
 QEMU CI exercises a disposable AHCI-only FAT32 image through read/write,
 filesystem mutation, reboot persistence, and host-side readback. The current
 implementation remains 32-bit identity-mapped coherent DMA and does not

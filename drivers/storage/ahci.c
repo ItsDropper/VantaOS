@@ -9,6 +9,7 @@
 
 #include "ahci_pci.h"
 #include "ahci_prdt.h"
+#include "ahci_fis.h"
 #include "block_device.h"
 #include "dma.h"
 #include "mmio.h"
@@ -648,8 +649,7 @@ static int ahci_issue_command(ahci_port_t* port, uint8_t command,
     table->command_fis.flags = AHCI_FIS_COMMAND;
     table->command_fis.command = command;
     /* IDENTIFY DEVICE requires Device/Head = 0; LBA is for data commands. */
-    table->command_fis.device =
-        (command == ATA_CMD_IDENTIFY) ? 0U : 0x40U;
+    table->command_fis.device = ahci_fis_device_register(command);
     table->command_fis.lba0 = (uint8_t)lba;
     table->command_fis.lba1 = (uint8_t)(lba >> 8);
     table->command_fis.lba2 = (uint8_t)(lba >> 16);

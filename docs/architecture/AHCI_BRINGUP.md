@@ -38,9 +38,10 @@ arbitrary logical-sector sizes.
 - READ DMA EXT and WRITE DMA EXT issue one sector per command using 48-bit LBA
   fields. Kernel buffers are copied through the port's DMA page; caller
   pointers are never handed directly to the HBA.
-- FLUSH CACHE EXT is used when IDENTIFY advertises it. A disk without this
-  capability is registered read-only because the filesystem's write contract
-  requires durable flush support.
+- FLUSH CACHE EXT is preferred when IDENTIFY advertises it; otherwise FLUSH
+  CACHE is used when supported. A disk without either capability is registered
+  read-only because the filesystem's write contract requires durable flush
+  support.
 - Command, link, engine-stop, and controller-ready waits are bounded. A
   command timeout stops the port engines before releasing DMA memory. If
   engine quiescence cannot be established, DMA pages are retained and the port

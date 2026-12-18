@@ -467,13 +467,35 @@ static int ahci_port_link_ready(ahci_controller_t* controller,
         {
             status = ahci_read32(controller->registers,
                                  base + AHCI_PORT_SSTS);
+            /*
+             * DET/IPM only prove that the PHY link is active. PxSIG is
+             * populated after the device's signature FIS has been received;
+             * do not let an already-active/stale SSTS value race that FIS.
+             * HBA reset can leave PxSIG at all ones until the post-COMRESET
+             * signature arrives.
+             */
             if ((status & AHCI_SSTS_DET_MASK) == 3U &&
                 (status & AHCI_SSTS_IPM_MASK) == AHCI_SSTS_IPM_ACTIVE)
-                return 1;
+            {
+                uint32_t signature = ahci_read32(
+                    controller->registers, base + AHCI_PORT_SIG);
+                if (signature != UINT32_MAX)
+                    return 1;
+            }
 
             uint64_t now = timer_get_monotonic_ms();
             if (now - start >= 5000U)
+            {
+                if (number == 0U)
+                {
+                    ahci_log_hex32("VANTAOS_AHCI_PORT0_LINK_TIMEOUT_SSTS=",
+                                   status);
+                    ahci_log_hex32("VANTAOS_AHCI_PORT0_LINK_TIMEOUT_SIG=",
+                        ahci_read32(controller->registers,
+                                    base + AHCI_PORT_SIG));
+                }
                 return 0;
+            }
             if (now == last)
             {
                 if (++stalled >= AHCI_WAIT_FALLBACK_SPINS)

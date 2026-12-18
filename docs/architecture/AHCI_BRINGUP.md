@@ -13,8 +13,11 @@ arbitrary logical-sector sizes.
   original command word is restored and read back. A live bus-mastering
   function is never BAR-sized.
 - A controller with CAP2.BOH requests OS ownership through BOHC.OOS and waits
-  for BIOS-owned and BIOS-busy to clear. If BOHC is absent, a controller with
-  PCI bus mastering already enabled is refused rather than stolen.
+  for BIOS-owned and BIOS-busy to clear. If BOHC is absent, the post-firmware
+  takeover path stops every implemented port and proves CR/FR, CI, and SACT
+  quiescence before disabling PCI bus mastering. If any port cannot be proven
+  quiescent, the controller is rejected or quarantined without releasing
+  uncertain DMA state.
 - Every implemented port's command and FIS engines are stopped with bounded
   CR/FR waits before the HBA reset. PCI bus mastering is disabled before reset.
   If ownership or quiescence cannot be proven, the controller is quarantined.

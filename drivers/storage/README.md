@@ -25,6 +25,20 @@ ATA currently probes the legacy channels and registers the first supported LBA28
 
 FAT32 uses the selected block_device_t for every partition-relative read and write. It currently requires 512-byte sectors and a writable volume. It checks partition and BPB bounds against the selected device's capacity. Device selection is intentionally conservative: probe all eligible devices and mount only if exactly one contains a valid FAT32 volume. If two devices contain valid FAT32 volumes, FAT32 refuses to mount either rather than modifying an arbitrary disk. Explicit boot-volume identity and partition GUID selection are future work.
 
+## AHCI/SATA target
+
+AHCI now transfers firmware ownership through BOHC when available, refuses
+unsafe live controllers without a handoff path, performs bounded HBA/port
+startup and COMRESET, and registers supported LBA48/512-byte SATA disks after
+IDENTIFY. The polling command path uses constrained DMA pages for command
+lists, received FIS, command tables, and data. Reads and writes use one
+sector per DMA command; FLUSH CACHE EXT is required for writable registration.
+QEMU CI exercises a disposable AHCI-only FAT32 image through read/write,
+filesystem mutation, reboot persistence, and host-side readback. The current
+implementation remains 32-bit identity-mapped coherent DMA and does not
+support ATAPI, NCQ, IOMMU mappings, or interrupt-driven completions. See
+`docs/architecture/AHCI_BRINGUP.md` for ownership rules and limitations.
+
 ## NVMe target
 
 Bind PCI class 01h, subclass 08h, programming interface 02h. Read the controller BAR, map MMIO, allocate admin/I/O queue pages through the DMA API, identify namespaces, and register each usable namespace as a block device. Use 64-bit LBAs. Initial bounded polling is acceptable while MSI/MSI-X routing is brought up, but waits must time out.

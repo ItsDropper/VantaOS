@@ -869,6 +869,8 @@ static int ahci_prepare_controller(const struct pci_device* pci,
         port_count == 0U || port_count > AHCI_MAX_PORTS ||
         (ports & (port_count == 32U ? 0U : ~((1U << port_count) - 1U))) ||
         required_span > SIZE_MAX ||
+        required_span - 1U > UINT64_MAX - bar ||
+        (is_64bit == 0 && required_span - 1U > UINT32_MAX - bar) ||
         (sized && bar_size < required_span))
         goto fail_unmap_global;
 

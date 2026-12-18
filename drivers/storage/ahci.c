@@ -402,7 +402,9 @@ static int ahci_port_link_ready(ahci_controller_t* controller,
     status = ahci_read32(controller->registers, base + AHCI_PORT_SSTS);
     if (status == UINT32_MAX)
         return 0;
-    if ((status & AHCI_SSTS_DET_MASK) == 1U)
+    if ((status & AHCI_SSTS_DET_MASK) == 1U ||
+        ((status & AHCI_SSTS_DET_MASK) == 3U &&
+         (status & AHCI_SSTS_IPM_MASK) != AHCI_SSTS_IPM_ACTIVE))
     {
         uint32_t control = ahci_read32(controller->registers,
                                        base + AHCI_PORT_SCTL);

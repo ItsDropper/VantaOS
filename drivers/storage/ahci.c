@@ -675,6 +675,20 @@ static int ahci_issue_command(ahci_port_t* port, uint8_t command,
     serial_write("VANTAOS_AHCI_COMMAND_DOORBELL_WRITTEN\n");
     ahci_log_hex32("VANTAOS_AHCI_COMMAND_CI_AFTER_DOORBELL=",
                    ahci_port_read(port, AHCI_PORT_CI));
+    ahci_log_hex32("VANTAOS_AHCI_COMMAND_PORT_CMD=",
+                   ahci_port_read(port, AHCI_PORT_CMD));
+    ahci_log_hex32("VANTAOS_AHCI_COMMAND_PORT_TFD=",
+                   ahci_port_read(port, AHCI_PORT_TFD));
+    ahci_log_hex32("VANTAOS_AHCI_COMMAND_PORT_IS=",
+                   ahci_port_read(port, AHCI_PORT_IS));
+    ahci_log_hex32("VANTAOS_AHCI_COMMAND_PORT_SERR=",
+                   ahci_port_read(port, AHCI_PORT_SERR));
+    ahci_log_hex32("VANTAOS_AHCI_COMMAND_CLB=",
+                   ahci_port_read(port, AHCI_PORT_CLB));
+    ahci_log_hex32("VANTAOS_AHCI_COMMAND_CTBA=",
+                   headers[AHCI_COMMAND_SLOT].table_base_low);
+    ahci_log_hex32("VANTAOS_AHCI_COMMAND_DATA=",
+                   (uint32_t)port->data.physical_address);
 
     uint64_t start = timer_get_monotonic_ms();
     uint64_t last = start;
@@ -715,7 +729,13 @@ static int ahci_issue_command(ahci_port_t* port, uint8_t command,
             break;
         if (now == last)
         {
-            if (++stalled >= AHCI_WAIT_FALLBACK_SPINS)
+            /*
+             * If the platform clock is not advancing (e.g. IRQs are masked
+             * during early boot), retain a finite emergency bound. This is
+             * only a fallback; a working monotonic clock still gets the
+             * full AHCI_COMMAND_TIMEOUT_MS deadline.
+             */
+            if (++stalled >= 10000000U)
                 break;
         }
         else

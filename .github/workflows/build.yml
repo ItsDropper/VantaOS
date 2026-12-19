@@ -588,6 +588,13 @@ jobs:
             -o /tmp/vantaos-fat32-lfn-test
           /tmp/vantaos-fat32-lfn-test
 
+      - name: Test staged FAT32 whole-file replacement under write and flush failures
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude -Ifs \
+            scripts/test_fat32_staged_replace.c fs/fat32.c fs/fat32_lfn.c \
+            -o /tmp/vantaos-fat32-staged-replace-test
+          /tmp/vantaos-fat32-staged-replace-test
+
       - name: Compile strict serial log ring tests
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -Iinclude \

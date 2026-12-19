@@ -38,9 +38,12 @@ arbitrary logical-sector sizes.
 - IDENTIFY DEVICE (0xEC) runs through an AHCI command slot and a PRDT-backed
   page. The driver requires valid IDENTIFY command-set words, LBA48, a
   nonzero capacity, and 512-byte logical sectors.
-- READ DMA EXT and WRITE DMA EXT issue one sector per command using 48-bit LBA
-  fields. Kernel buffers are copied through the port's DMA page; caller
-  pointers are never handed directly to the HBA.
+- READ DMA EXT and WRITE DMA EXT use 48-bit LBA fields and batch requests
+  through the port's page-sized DMA buffer. With a 4 KiB page and 512-byte
+  logical sectors, each command transfers up to eight sectors through one
+  PRDT entry; larger block requests are split into bounded sequential
+  commands. Kernel buffers are copied through the DMA page; caller pointers
+  are never handed directly to the HBA.
 - FLUSH CACHE EXT is preferred when IDENTIFY advertises it; otherwise FLUSH
   CACHE is used when supported. A disk without either capability is registered
   read-only because the filesystem's write contract requires durable flush
@@ -65,7 +68,9 @@ guest. No host disk or developer data is used.
 ## Remaining limitations
 
 - No ATAPI optical devices, port multipliers, hot-plug event handling, NCQ,
-  multi-sector command batching, MSI/MSI-X, or interrupt-driven completions.
+  multiple outstanding command slots, MSI/MSI-X, or interrupt-driven
+  completions. Multi-sector transfers are limited to one page-sized DMA batch
+  per serialized polling command.
 - No IOMMU mapping, non-coherent cache maintenance, or DMA addresses above
   4 GiB. The current backend is identity-mapped, x86 coherent DMA.
 - No controller/port recovery after a fatal command error. The affected port

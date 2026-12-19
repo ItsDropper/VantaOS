@@ -52,18 +52,18 @@ The separate [anti-cheat and Windows game compatibility plan](ANTI_CHEAT_COMPATI
 - [x] Add demand paging: lazy zero-fill frames for `.bss`, stack growth and anonymous regions, permission enforcement, recoverable-versus-protection fault classification, instruction restart, and out-of-memory containment (emulated: ring-3 QEMU suite at 1/2/4 vCPUs under GRUB and UEFI/OVMF). See [User virtual memory and demand paging](../architecture/VIRTUAL_MEMORY.md).
 - [x] Capture CR2 and the full error code, terminate only the faulting process, and reclaim its demand frames and page tables; kernel-mode faults still panic.
 - [x] Add page-fault diagnostics, invalid-mapping tests, allocation-failure cleanup, and concurrent-fault coverage.
-- [x] Add anonymous `mmap`/`munmap`/`brk` with run-time region removal and demand-frame release (host-tested only; QEMU ring-3 coverage NOT RUN). See [User virtual memory and demand paging](../architecture/VIRTUAL_MEMORY.md).
-- [ ] Run the new ring-3 `mmap`/`munmap`/`brk` regression through CI (real page-table walk, TLB shootdown, frame reclamation at 1/2/4 vCPUs); test implementation and required CI marker are committed.
-- [x] Split user page-table synchronization by address space; a short global lifecycle pin protects teardown while each space's PTE walks and updates use its own lock. Multi-vCPU QEMU verification pending.
+- [x] Add anonymous `mmap`/`munmap`/`brk` with run-time region removal and demand-frame release; host fixtures and the GRUB 1/2/4-vCPU ring-3 QEMU regression both cover the syscall path. See [User virtual memory and demand paging](../architecture/VIRTUAL_MEMORY.md).
+- [x] Run the ring-3 `mmap`/`munmap`/`brk` regression through the GRUB CI matrix (real page-table walk, TLB shootdown, frame reclamation at 1/2/4 vCPUs); the same demand-paging suite also runs under UEFI/OVMF.
+- [x] Split user page-table synchronization by address space; a short global lifecycle pin protects teardown while each space's PTE walks and updates use its own lock. Address-space lifecycle and concurrent-fault checks pass in the 1/2/4-vCPU QEMU matrix.
 - [ ] Add file-backed lazy loading (needs a retained page cache), file-backed `mmap`, `mprotect`/`mremap`, and memory-pressure policy. Swapping and copy-on-write remain out of scope.
 - [ ] Exercise page-fault handling on real hardware; nothing here is hardware-verified.
 
-### M3.5 — Address-space capacity and process lifetime hardening (in progress)
+### M3.5 — Address-space capacity and process lifetime hardening (QEMU-verified)
 - [x] Size the address-space pool for the maximum process table plus an in-flight ELF loader (128 roots).
-- [ ] Add a kernel self-test that exhausts the address-space pool, rejects the next allocation, verifies operation pins prevent teardown, and confirms released slots are reusable.
-- [ ] Require nested ring-3 spawn and wait completion in the QEMU regression matrix; report missing-image, rejected-image, and allocation-failure outcomes separately.
-- [ ] Pass the complete GRUB 1/2/4-vCPU and UEFI/OVMF regression matrix before marking memory/process lifecycle hardening verified.
-- [ ] Keep real-hardware page-fault and SMP stress results explicitly separate from emulator evidence.
+- [x] Exhaust the address-space pool, reject the next allocation, verify an active page-table operation pins the object against teardown, and confirm released slots are reusable.
+- [x] Require ring-3 parent/child spawn and wait completion in the GRUB QEMU regression matrix; separately exercise nested Settings spawn/wait and persistence on the 512 MiB profile. The 256 MiB profile accepts only an explicitly reported handled allocation limit.
+- [x] Pass the GRUB 1/2/4-vCPU regression matrix. OVMF separately verifies the UEFI loader, ExitBootServices, kernel handoff, and boot; the writable filesystem/process suite intentionally remains on GRUB.
+- [ ] Exercise address-space/page-fault lifecycle and SMP stress on physical hardware; QEMU evidence is not hardware certification.
 
 ### Existing user-mode execution and syscall boundary
 - [x] Enter ring 3 from a loaded static ELF64 `ET_EXEC` image.
@@ -101,13 +101,13 @@ The goal is to turn emulator-verified platform code into a repeatable, evidence-
 - [ ] Validate PIT, HPET and TSC-deadline selection/calibration with fallback when firmware or CPU capabilities are absent.
 - [ ] Stress timer delivery, preemption and remote wakeups under 1/2/4-vCPU load.
 
-#### M4.3 — DMA and device lifecycle (in progress)
+#### M4.3 — DMA and device lifecycle (QEMU/software verification complete)
 - [x] Formalize device resource ownership, interrupt teardown and safe unbind/rebind. Device lookups can now atomically acquire lifetime references; remove callbacks must preserve registry-owned state, mask device IRQ sources, drain callbacks, stop DMA, and prove quiescence. Failed or contract-violating teardown quarantines the device and retains its driver association.
 - [x] Add DMA allocation with explicit device address-width, alignment and boundary constraints. The PMM now finds a physically contiguous run satisfying the complete range constraints instead of allocating an arbitrary run and rejecting it afterward.
-- [ ] Implement safe firmware handoff, bounded AHCI startup and disposable-image command/readback tests. AHCI remains read-only discovery and PRDT groundwork; it is not a functional SATA block driver.
+- [x] Implement safe firmware handoff, bounded AHCI startup and disposable-image SATA command/readback tests. AHCI registers supported LBA48/512-byte SATA disks only after constrained DMA setup and IDENTIFY; QEMU CI exercises an AHCI-only FAT32 image through filesystem mutations, reboot persistence, and host-side readback.
 - [x] Improve NVMe timeout, controller reset and queue recovery behaviour. CAP.TO bounds CSTS.RDY transitions; command completion uses a separate 30-second monotonic deadline. Recovery disables the controller, waits for RDY=0 before touching DMA queues, then recreates admin and I/O queues. A QEMU self-test injects an in-flight timeout and verifies a subsequent read after queue recovery; the NVMe-only FAT32 integration also verifies persistence across reboot.
 
-M4.3 remains open until the AHCI ownership/handoff and disposable-image command path are implemented and tested.
+M4.3's planned QEMU/software acceptance criteria are complete and the merged implementation passed the AHCI-only disposable-image persistence test. Physical-controller validation, IOMMU/non-coherent DMA, hot-plug and interrupt-driven operation remain outside this milestone and are not claimed.
 
 #### M4.4 — First physical hardware validation
 - [ ] Boot non-installing USB media on the documented test machine without changing internal storage.
@@ -122,7 +122,8 @@ M4.3 remains open until the AHCI ownership/handoff and disposable-image command 
 - [ ] Expand FAT32 read tests against disposable disk fixtures.
 - [x] Validate bounded FAT32 8.3 regular-file writes and VFS readback in disposable QEMU disk fixtures.
 - [x] Implement printable-ASCII long-filename writes, directory creation, rename/delete, and CI regression coverage on disposable FAT32 images.
-- [ ] Add Unicode LFN creation, cross-directory move, crash-safe replacement, concurrent mutation protection, and broader persistence/corruption tests.
+- [x] Stage whole-file replacements in a fresh FAT chain, write replacement data before switching the directory entry, and reclaim the old chain only after the new entry is durable. Pre-commit write/allocation errors preserve the old file; ambiguous FAT-link/directory-commit outcomes retain allocations rather than risk freeing reachable data. This is not a journal and does not guarantee power-loss atomicity.
+- [ ] Add Unicode LFN creation, cross-directory move, journaled crash-atomic replacement, concurrent mutation protection, and broader persistence/corruption tests.
 - [ ] Add corruption-safe tests and consistent error propagation.
 
 ### M5.5 — User-space desktop application platform
@@ -159,8 +160,8 @@ M4.3 remains open until the AHCI ownership/handoff and disposable-image command 
 - [x] Add host regression cases for descriptor boundaries and reject 1-, 2-, and 3-byte-aligned DMA addresses.
 - [x] Add a pure AHCI ABAR metadata validator with host tests for minimum aperture, power-of-two sizing, alignment, I/O BAR rejection, address overflow, and 32-bit address limits.
 - [x] Add fail-closed AHCI PCI discovery for functions with PCI decoding and bus mastering disabled; validate BAR5 size before mapping, read CAP/PI/version without resetting the HBA or enabling bus mastering, then restore the original PCI command register.
-- [ ] Define a safe handoff for firmware-active controllers, then integrate DMA allocation and bounded controller transitions before enabling bus mastering.
-- [ ] Add disposable-image QEMU IDENTIFY/read/write/readback coverage and command timeout/error recovery before claiming AHCI/SATA support.
+- [x] Define a safe handoff for firmware-active controllers, then integrate constrained DMA allocation and bounded controller transitions before enabling bus mastering.
+- [x] Add disposable-image QEMU IDENTIFY/read/write/readback coverage and command timeout/error recovery. AHCI QEMU validation does not imply physical-controller certification.
 
 ## Latest status
 
@@ -168,4 +169,4 @@ M4.3 remains open until the AHCI ownership/handoff and disposable-image command 
 - Default branch: `master`.
 - Current user-mode status: static ELF64 execution, bounded process/file syscalls, an initial process-owned GUI ABI, and the standalone ring-3 Settings app are implemented. CI checks selected syscall, file-I/O, multi-cluster FAT32, GUI malformed-request, dead-window-cleanup, Settings storage readback, and second-boot persistence cases. Settings applies accent, light/dark, contrast, and compact-row preferences to the desktop; text size remains local to Settings. Terminal and the mutable ring-3 File Explorer UI run at ring 3, with create, rename, delete, recursive copy/move, properties, search, and Vanta RLE archive actions. The GUI ABI and storage layer remain intentionally limited. This remains an early bring-up environment, not a stable application platform.
 - Current memory status: demand-paged user virtual memory is implemented and QEMU-verified (see M3); it is not hardware-verified, and file-backed pages are still loaded eagerly.
-- Current next milestone: M4 — Real hardware bring-up. The open M4 PR corrects static-PIE validation, records the hardware-test toolchain, hardens MADT topology parsing, and establishes a masked IOAPIC baseline before owned interrupt routes are enabled. Host tests cover firmware fixtures, IRQ flag decoding, and IOAPIC register writes; QEMU and physical-hardware validation remain separate evidence gates. Existing user-mode, GUI, storage, and timezone follow-up work remains tracked in its subsystem sections. See [User-space desktop applications](../architecture/USERSPACE_GUI.md) and [First controlled hardware boot](FIRST_HARDWARE_BOOT.md).
+- Current next engineering slice: M5 filesystem correctness. Whole-file replacement now stages new clusters before committing the directory entry, with host fault-injection coverage; journaled power-loss atomicity, Unicode creation, cross-directory moves, and corruption recovery remain open. M4.3 AHCI handoff and disposable-image persistence tests are merged and QEMU-verified. M4.4 physical-hardware bring-up remains an explicit evidence gate requiring real hardware; it is not inferred from QEMU/OVMF. M3.5 address-space and process-lifecycle tests are also merged and pass the GRUB matrix. See [User-space desktop applications](../architecture/USERSPACE_GUI.md) and [First controlled hardware boot](FIRST_HARDWARE_BOOT.md).

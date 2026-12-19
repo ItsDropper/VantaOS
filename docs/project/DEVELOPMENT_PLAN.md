@@ -101,7 +101,7 @@ The goal is to turn emulator-verified platform code into a repeatable, evidence-
 - [ ] Validate PIT, HPET and TSC-deadline selection/calibration with fallback when firmware or CPU capabilities are absent.
 - [ ] Stress timer delivery, preemption and remote wakeups under 1/2/4-vCPU load.
 
-#### M4.3 — DMA and device lifecycle (in progress)
+#### M4.3 — DMA and device lifecycle (QEMU/software verification complete)
 - [x] Formalize device resource ownership, interrupt teardown and safe unbind/rebind. Device lookups can now atomically acquire lifetime references; remove callbacks must preserve registry-owned state, mask device IRQ sources, drain callbacks, stop DMA, and prove quiescence. Failed or contract-violating teardown quarantines the device and retains its driver association.
 - [x] Add DMA allocation with explicit device address-width, alignment and boundary constraints. The PMM now finds a physically contiguous run satisfying the complete range constraints instead of allocating an arbitrary run and rejecting it afterward.
 - [x] Implement safe firmware handoff, bounded AHCI startup and disposable-image SATA command/readback tests. AHCI registers supported LBA48/512-byte SATA disks only after constrained DMA setup and IDENTIFY; QEMU CI exercises an AHCI-only FAT32 image through filesystem mutations, reboot persistence, and host-side readback.

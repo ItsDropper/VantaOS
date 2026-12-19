@@ -27,5 +27,8 @@ int fat32_lfn_consume(const uint8_t* entry, fat32_lfn_state_t* state);
 uint8_t fat32_lfn_checksum(const uint8_t* short_entry);
 int fat32_lfn_is_complete(const fat32_lfn_state_t* state);
 int fat32_lfn_decode(const fat32_lfn_state_t* state, char* name);
+int fat32_lfn_encode_utf8(const char* name,
+                         uint16_t chars[FAT32_LFN_CHARS],
+                         unsigned int* out_length);
 
 #endif

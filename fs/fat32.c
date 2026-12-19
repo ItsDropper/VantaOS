@@ -1052,6 +1052,12 @@ static int fat32_parent_and_leaf(const char* path, uint32_t* parent, uint8_t lea
         if (length == 0U)
             return 0;
         component[length] = 0;
+        uint16_t component_utf16[FAT32_LFN_CHARS];
+        unsigned int component_utf16_length = 0U;
+        if (!fat32_lfn_encode_utf8(component, component_utf16,
+                                   &component_utf16_length))
+            return 0;
+        (void)component_utf16_length;
         cursor += length;
         while (*cursor == '/') cursor++;
 
@@ -1227,8 +1233,9 @@ static int fat32_leaf_name(const char* path, char name[256])
     for (unsigned int i = 0; i < leaf_length; i++)
     {
         unsigned char ch = (unsigned char)path[start + i];
-        if (ch < 32U || ch >= 127U || ch == ':' || ch == '*' ||
-            ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|')
+        if (ch < 32U || ch == 127U || ch == ':' || ch == '*' ||
+            ch == '?' || ch == '"' || ch == '<' || ch == '>' ||
+            ch == '|' || ch == '\\')
             return 0;
         name[i] = (char)ch;
     }
@@ -1284,17 +1291,12 @@ static int fat32_write_named_entry(uint32_t parent, const char* name,
                                    const uint8_t alias[11], uint8_t attributes,
                                    uint32_t first_cluster, uint32_t size)
 {
-    unsigned int length = 0U;
-    while (name && name[length])
-    {
-        if (length >= 255U || (unsigned char)name[length] >= 127U)
-            return 0;
-        length++;
-    }
-    if (!name || length == 0U)
+    uint16_t chars[FAT32_LFN_CHARS];
+    unsigned int utf16_length = 0U;
+    if (!fat32_lfn_encode_utf8(name, chars, &utf16_length))
         return 0;
     int needs_lfn = !fat32_name_matches_alias(name, alias);
-    unsigned int lfn_count = needs_lfn ? (length + 12U) / 13U : 0U;
+    unsigned int lfn_count = needs_lfn ? (utf16_length + 12U) / 13U : 0U;
     unsigned int slot_count = lfn_count + 1U;
     uint32_t lbas[21], offsets[21];
     if (!fat32_reserve_named_slots(parent, slot_count, lbas, offsets))
@@ -1302,10 +1304,6 @@ static int fat32_write_named_entry(uint32_t parent, const char* name,
 
     if (needs_lfn)
     {
-        uint16_t chars[260];
-        for (unsigned int i = 0; i < 260U; i++) chars[i] = 0xFFFFU;
-        for (unsigned int i = 0; i < length; i++) chars[i] = (uint8_t)name[i];
-        if (length < lfn_count * 13U) chars[length] = 0U;
         uint8_t checksum = fat32_lfn_checksum(alias);
         for (unsigned int physical = 0; physical < lfn_count; physical++)
         {

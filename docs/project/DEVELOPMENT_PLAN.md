@@ -123,7 +123,8 @@ M4.3's planned QEMU/software acceptance criteria are complete and the merged imp
 - [x] Validate bounded FAT32 8.3 regular-file writes and VFS readback in disposable QEMU disk fixtures.
 - [x] Implement printable-ASCII long-filename writes, directory creation, rename/delete, and CI regression coverage on disposable FAT32 images.
 - [x] Stage whole-file replacements in a fresh FAT chain, write replacement data before switching the directory entry, and reclaim the old chain only after the new entry is durable. Pre-commit write/allocation errors preserve the old file; ambiguous FAT-link/directory-commit outcomes retain allocations rather than risk freeing reachable data. This is not a journal and does not guarantee power-loss atomicity.
-- [ ] Add Unicode LFN creation, cross-directory move, journaled crash-atomic replacement, concurrent mutation protection, and broader persistence/corruption tests.
+- [x] Add strict UTF-8 to UTF-16 Unicode LFN creation and lookup, including supplementary-plane characters, malformed UTF-8 rejection, FAT-forbidden character validation, 255-byte path-ABI bounds, rename, nested-directory traversal, and persistence coverage.
+- [ ] Add cross-directory move, journaled crash-atomic replacement, concurrent mutation protection, and broader persistence/corruption tests.
 - [ ] Add corruption-safe tests and consistent error propagation.
 
 ### M5.5 — User-space desktop application platform

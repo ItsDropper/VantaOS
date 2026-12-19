@@ -152,6 +152,10 @@ This test does not yet establish physical-hardware compatibility or complete rem
 
 The host-only `scripts/test_fat32_staged_replace.c` test mounts a disposable in-memory FAT32 volume through a fault-injected block-device stub. It verifies that a data-write failure before the directory-entry commit preserves the previous file contents, that a failed directory-sector flush retains both potentially reachable chains, and that a later successful replacement reclaims the now-obsolete chain. This validates the staged software ordering and conservative error handling. It does not simulate power loss between arbitrary sector writes, provide a journal, or prove crash-atomic FAT mirror updates.
 
+## VFS open-file operation lifetime
+
+The host-only `scripts/test_vfs_handles.c` test blocks backend reads and writes with a condition-variable gate while another thread attempts I/O, close, and slot allocation on the same global handle. The active operation must retain the slot, competing I/O and close must fail without advancing or freeing it, and the next sequential operation must observe the exact updated offset. Reopening after a completed close must start at offset zero. The test also retains the existing four-thread open/close stress and slot-exhaustion checks. VFS uses a non-blocking per-handle reservation: callers retry a same-handle operation or close that returns `-1`; no spinlock is held across filesystem I/O.
+
 ## What is not yet covered
 
 - Exhaustive process-state combinations, sustained preemption stress, race conditions, or long-duration stability.

@@ -12,10 +12,12 @@
 
 /*
  * open_files[] is global and shared by every CPU and every user process.
- * All slot claims, releases, snapshots, and position updates run under
- * open_files_lock so two CPUs can never be handed the same handle. The lock
- * is always taken before (never inside) filesystem_lock and is never held
- * across filesystem calls, so it cannot invert with the filesystem lock.
+ * Slot state and each handle's non-blocking I/O reservation are protected by
+ * open_files_lock. At most one read/write may be active on a given handle;
+ * competing I/O and close attempts fail fast while that reservation is held.
+ * The reservation spans the filesystem call, but the spinlock never does.
+ * This keeps offsets and slot lifetime stable without holding a spinlock over
+ * potentially slow storage I/O or inverting the filesystem's internal locks.
  */
 static spinlock_t open_files_lock = SPINLOCK_INITIALIZER;
 static vfs_file_t open_files[VFS_MAX_OPEN_FILES];

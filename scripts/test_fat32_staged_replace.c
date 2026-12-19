@@ -145,8 +145,8 @@ static fat32_dirent_t find_file(void)
     for (int i = 0; i < count; ++i)
         if (strcmp(entries[i].name, "SAFE.TXT") == 0)
             return entries[i];
-    assert(!"SAFE.TXT disappeared from the root directory");
-    return entries[0];
+    fprintf(stderr, "SAFE.TXT disappeared from the root directory\\n");
+    abort();
 }
 
 static void expect_file_contents(const char* expected, uint32_t length)

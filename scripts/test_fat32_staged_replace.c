@@ -35,6 +35,12 @@ static uint64_t last_written_lba;
 static int fail_next_nonzero_data_write;
 static int fail_next_root_flush;
 
+/* FAT32 mount diagnostics normally go to the kernel serial console. */
+void serial_write(const char* text)
+{
+    (void)text;
+}
+
 static void put16(uint8_t* bytes, uint16_t value)
 {
     bytes[0] = (uint8_t)value;

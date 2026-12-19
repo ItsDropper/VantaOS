@@ -336,6 +336,16 @@ int main(void)
     assert(fat32_delete_path(nested_unicode_path) == 0);
     assert(fat32_delete_path(unicode_directory_path) == 0);
 
+    /* UTF-8 bytes must not be mistaken for UTF-16 LFN code units. */
+    const char* compact_unicode_path = "/漢字漢字漢字漢字.txt";
+    const char* compact_unicode_name = "漢字漢字漢字漢字.txt";
+    assert(fat32_create_file(compact_unicode_path) == 0);
+    (void)find_named_entry(fat32_root_cluster(), compact_unicode_name);
+    assert(fat32_write_file(compact_unicode_path, "unicode", 7U) == 0);
+    expect_named_contents(fat32_root_cluster(), compact_unicode_name,
+                          "unicode", 7U);
+    assert(fat32_delete_path(compact_unicode_path) == 0);
+
     /* A 255-byte LFN spans all 20 VFAT entries and extends the directory. */
     char maximum_component[256];
     char maximum_path[258];
@@ -351,7 +361,7 @@ int main(void)
         '/', (char)0xC0, (char)0xAF, '.', 't', 'x', 't', 0
     };
     assert(fat32_create_file(malformed_utf8_path) == -1);
-    assert(fat32_create_file("/bad\\\\name.txt") == -1);
+    assert(fat32_create_file("/bad\\name.txt") == -1);
 
     puts("VANTAOS_FAT32_STAGED_REPLACEMENT_OK");
     free(disk_image);

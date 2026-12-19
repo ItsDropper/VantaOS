@@ -1689,13 +1689,127 @@ int fat32_write_file_range(const char* path, uint32_t offset,
     return (int)length;
 }
 
+/*
+ * Build replacement contents in a private FAT chain. The old directory entry
+ * and its chain remain reachable until every new data sector is durable.
+ *
+ * A failed data write can safely discard this unreferenced chain. A failed
+ * FAT-link write or directory-entry commit is different: its on-disk outcome
+ * is ambiguous, so retain every possibly-reachable allocation rather than
+ * risk freeing a cluster that a partially committed structure references.
+ */
+static int fat32_build_replacement_chain(const char* data, uint32_t size,
+                                         uint32_t* first_cluster_out)
+{
+    if (!first_cluster_out || (size != 0U && !data))
+        return 0;
+    *first_cluster_out = 0U;
+    if (size == 0U)
+        return 1;
+
+    const uint64_t cluster_bytes = (uint64_t)sectors_per_cluster * 512U;
+    if (cluster_bytes == 0U)
+        return 0;
+    const uint64_t clusters_needed64 =
+        ((uint64_t)size + cluster_bytes - 1U) / cluster_bytes;
+    if (clusters_needed64 == 0U || clusters_needed64 > cluster_count)
+        return 0;
+    const uint32_t clusters_needed = (uint32_t)clusters_needed64;
+
+    uint32_t first = 0U;
+    uint32_t tail = 0U;
+    for (uint32_t i = 0U; i < clusters_needed; ++i)
+    {
+        uint32_t allocated = fat32_allocate_one();
+        if (allocated == 0U)
+        {
+            if (first >= 2U)
+                fat32_release_chain(first);
+            return 0;
+        }
+
+        if (first == 0U)
+            first = allocated;
+        else if (!fat32_set_raw_entry(tail, allocated))
+        {
+            /*
+             * One FAT mirror may already contain the link. Retain the chain
+             * as an orphan until a future repair pass can inspect both copies.
+             */
+            FAT32_WRITE_DIAG("VANTAOS_FAT32_REPLACE_CHAIN_LINK_AMBIGUOUS");
+            return 0;
+        }
+        tail = allocated;
+    }
+
+    uint32_t current = first;
+    uint32_t written = 0U;
+    for (uint32_t cluster_index = 0U;
+         cluster_index < clusters_needed;
+         ++cluster_index)
+    {
+        uint32_t base = cluster_lba(current);
+        if (base == FAT32_INVALID_LBA)
+        {
+            fat32_release_chain(first);
+            return 0;
+        }
+
+        for (uint32_t sector = 0U;
+             sector < sectors_per_cluster && written < size;
+             ++sector)
+        {
+            for (uint32_t byte = 0U; byte < 512U; ++byte)
+                sector_buffer[byte] = 0U;
+
+            uint32_t amount = size - written;
+            if (amount > 512U)
+                amount = 512U;
+            for (uint32_t byte = 0U; byte < amount; ++byte)
+                sector_buffer[byte] = (uint8_t)data[written + byte];
+
+            if (!fat32_write_sector(base + sector, sector_buffer))
+            {
+                FAT32_WRITE_DIAG("VANTAOS_FAT32_REPLACE_DATA_WRITE_FAIL");
+                fat32_release_chain(first);
+                return 0;
+            }
+            written += amount;
+        }
+
+        if (cluster_index + 1U < clusters_needed)
+        {
+            uint32_t next = 0U;
+            if (!fat32_raw_entry(current, &next) ||
+                next < 2U || next > cluster_count + 1U ||
+                next == FAT32_BAD_CLUSTER || next >= FAT32_EOC_MIN)
+            {
+                /* The chain cannot be walked with confidence: retain it. */
+                FAT32_WRITE_DIAG("VANTAOS_FAT32_REPLACE_CHAIN_WALK_FAIL");
+                return 0;
+            }
+            current = next;
+        }
+    }
+
+    if (written != size)
+    {
+        FAT32_WRITE_DIAG("VANTAOS_FAT32_REPLACE_SHORT_WRITE");
+        fat32_release_chain(first);
+        return 0;
+    }
+
+    *first_cluster_out = first;
+    return 1;
+}
+
 int fat32_write_file(const char* path, const char* data, uint32_t size)
 {
     if (!mounted || !path || (size && !data))
     { FAT32_WRITE_DIAG("VANTAOS_FAT32_REPLACE_FAIL_ARGUMENT"); return -1; }
 
-    uint64_t cluster_bytes = (uint64_t)sectors_per_cluster * 512U;
-    uint64_t volume_bytes = (uint64_t)cluster_count * cluster_bytes;
+    const uint64_t cluster_bytes = (uint64_t)sectors_per_cluster * 512U;
+    const uint64_t volume_bytes = (uint64_t)cluster_count * cluster_bytes;
     if (size > volume_bytes)
     { FAT32_WRITE_DIAG("VANTAOS_FAT32_REPLACE_FAIL_BOUNDS"); return -1; }
 
@@ -1703,8 +1817,7 @@ int fat32_write_file(const char* path, const char* data, uint32_t size)
     uint8_t leaf[11];
     fat32_slot_t entry;
     if (!fat32_parent_and_leaf(path, &parent, leaf) ||
-        !fat32_find_entry(parent, leaf, &entry) ||
-        (entry.found && (entry.attributes & 0x01U)))
+        !fat32_find_entry(parent, leaf, &entry))
     { FAT32_WRITE_DIAG("VANTAOS_FAT32_REPLACE_FAIL_LOOKUP"); return -1; }
 
     if (!entry.found)
@@ -1714,22 +1827,33 @@ int fat32_write_file(const char* path, const char* data, uint32_t size)
         { FAT32_WRITE_DIAG("VANTAOS_FAT32_REPLACE_FAIL_CREATE"); return -1; }
     }
 
-    uint32_t old_cluster = entry.first_cluster;
-    if (!fat32_update_file_entry(entry.entry_lba, entry.entry_offset, 0U, 0U))
-    { FAT32_WRITE_DIAG("VANTAOS_FAT32_REPLACE_FAIL_CLEAR_ENTRY"); return -1; }
+    if ((entry.attributes & (0x01U | 0x08U | 0x10U)) != 0U)
+    { FAT32_WRITE_DIAG("VANTAOS_FAT32_REPLACE_FAIL_NOT_REGULAR"); return -1; }
+
+    const uint32_t old_cluster = entry.first_cluster;
+    if ((entry.size != 0U && old_cluster < 2U) ||
+        (old_cluster != 0U &&
+         (old_cluster < 2U || old_cluster > cluster_count + 1U)))
+    { FAT32_WRITE_DIAG("VANTAOS_FAT32_REPLACE_FAIL_OLD_CHAIN"); return -1; }
+
+    uint32_t new_cluster = 0U;
+    if (!fat32_build_replacement_chain(data, size, &new_cluster))
+    { FAT32_WRITE_DIAG("VANTAOS_FAT32_REPLACE_FAIL_STAGE"); return -1; }
+
+    /*
+     * This is the commit point. If write/flush fails, the directory sector may
+     * nevertheless have reached the device. Keep both chains allocated so
+     * either the old or the new directory entry remains safe to follow.
+     */
+    if (!fat32_update_file_entry(entry.entry_lba, entry.entry_offset,
+                                 new_cluster, size))
+    {
+        FAT32_WRITE_DIAG("VANTAOS_FAT32_REPLACE_COMMIT_AMBIGUOUS");
+        return -1;
+    }
+
+    /* The new entry is durable; only now may the previous chain be reclaimed. */
     if (old_cluster >= 2U)
         fat32_release_chain(old_cluster);
-
-    uint32_t offset = 0U;
-    while (offset < size)
-    {
-        uint32_t amount = size - offset;
-        if (amount > 4096U)
-            amount = 4096U;
-        int result = fat32_write_file_range(path, offset, data + offset, amount);
-        if (result != (int)amount)
-        { FAT32_WRITE_DIAG("VANTAOS_FAT32_REPLACE_FAIL_RANGE"); return -1; }
-        offset += amount;
-    }
     return 0;
 }

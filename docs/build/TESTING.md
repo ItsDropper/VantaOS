@@ -148,6 +148,10 @@ The UEFI smoke test requires serial markers proving that the loader started, val
 
 This test does not yet establish physical-hardware compatibility or complete removal of legacy Multiboot-shaped metadata from OS services. GRUB remains the fallback until the UEFI path is repeatedly green and malformed-ELF regression tests are added.
 
+## FAT32 staged whole-file replacement
+
+The host-only `scripts/test_fat32_staged_replace.c` test mounts a disposable in-memory FAT32 volume through a fault-injected block-device stub. It verifies that a data-write failure before the directory-entry commit preserves the previous file contents, that a failed directory-sector flush retains both potentially reachable chains, and that a later successful replacement reclaims the now-obsolete chain. This validates the staged software ordering and conservative error handling. It does not simulate power loss between arbitrary sector writes, provide a journal, or prove crash-atomic FAT mirror updates.
+
 ## What is not yet covered
 
 - Exhaustive process-state combinations, sustained preemption stress, race conditions, or long-duration stability.

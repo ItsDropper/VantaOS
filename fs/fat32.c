@@ -958,8 +958,13 @@ static int fat32_find_component(uint32_t directory, const char* name,
         if (next == FAT32_BAD_CLUSTER || next < 2U ||
             next > cluster_count + 1U)
             return 0;
+        /*
+         * VFAT LFN entries form one logical sequence and may straddle a
+         * directory-cluster boundary. Preserve the parser state while
+         * following the directory chain; only an intervening SFN/deleted
+         * entry or malformed LFN sequence resets it.
+         */
         cluster = next;
-        fat32_lfn_reset(&lfn);
     }
     return 0;
 }
@@ -1384,9 +1389,12 @@ static int fat32_mark_entry_deleted(uint32_t directory, const fat32_slot_t* targ
         if (next >= FAT32_EOC_MIN) { FAT32_DELETE_DIAG("VANTAOS_FAT32_DELETE_MARK_EOC_BEFORE_TARGET"); return 0; }
         if (next == FAT32_BAD_CLUSTER || next < 2U ||
             next > cluster_count + 1U) { FAT32_DELETE_DIAG("VANTAOS_FAT32_DELETE_MARK_BAD_NEXT"); return 0; }
+        /*
+         * Keep preceding LFN slots while advancing to the next cluster:
+         * one filename may occupy the tail of this cluster and the head of
+         * its successor.
+         */
         cluster = next;
-        lfn_count = 0U;
-        fat32_lfn_reset(&lfn);
     }
     return 0;
 }

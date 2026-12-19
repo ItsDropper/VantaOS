@@ -156,7 +156,7 @@ int main(void)
     assert(!fat32_lfn_encode_utf8(surrogate_scalar, encoded, &encoded_length));
     assert(!fat32_lfn_encode_utf8(too_large_scalar, encoded, &encoded_length));
     assert(!fat32_lfn_encode_utf8("bad/name", encoded, &encoded_length));
-    assert(!fat32_lfn_encode_utf8("bad\\\\name", encoded, &encoded_length));
+    assert(!fat32_lfn_encode_utf8("bad\\name", encoded, &encoded_length));
     assert(!fat32_lfn_encode_utf8("bad|name", encoded, &encoded_length));
     assert(!fat32_lfn_encode_utf8("trailing.", encoded, &encoded_length));
     assert(!fat32_lfn_encode_utf8("trailing ", encoded, &encoded_length));

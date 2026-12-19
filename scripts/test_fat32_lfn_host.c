@@ -113,6 +113,13 @@ int main(void)
     state.chars[0] = 0xDC00U;
     assert(fat32_lfn_decode(&state, decoded) == 0);
 
+    /* Reject externally-created LFNs that cannot fit the 256-byte path ABI. */
+    fat32_lfn_reset(&state);
+    for (unsigned int i = 0U; i < 86U; ++i)
+        state.chars[i] = 0x4E00U;
+    state.chars[86] = 0U;
+    assert(fat32_lfn_decode(&state, decoded) == 0);
+
     /* UTF-8 input must round-trip through the on-disk UTF-16 representation. */
     const char* unicode_name = "Åland_日本_😀.txt";
     uint16_t encoded[FAT32_LFN_CHARS];

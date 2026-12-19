@@ -143,7 +143,7 @@ int fat32_lfn_decode(const fat32_lfn_state_t* state, char* name)
 
         unsigned int next = lfn_emit_utf8(cp, name, pos);
         if (next == pos)
-            break;
+            return 0;
         pos = next;
     }
     name[pos] = 0;

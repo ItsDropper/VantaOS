@@ -41,12 +41,24 @@ int filesystem_list(uint32_t d, uint32_t* ids, unsigned int c)
 { (void)d; (void)ids; (void)c; return 0; }
 int filesystem_read(uint32_t id, char* b, unsigned int c)
 { (void)id; (void)b; (void)c; return 0; }
+static void io_gate_block_if_armed(int operation);
+
 enum
 {
     IO_GATE_NONE = 0,
     IO_GATE_READ = 1,
     IO_GATE_WRITE = 2
 };
+
+static pthread_mutex_t io_gate_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t io_gate_condition = PTHREAD_COND_INITIALIZER;
+static int io_gate_operation;
+static int io_gate_entered;
+static int io_gate_release;
+static uint32_t read_offsets[8];
+static uint32_t write_offsets[8];
+static atomic_int read_call_count;
+static atomic_int write_call_count;
 
 static void io_gate_block_if_armed(int operation);
 
@@ -91,15 +103,7 @@ static atomic_int owner[MAX_HANDLES];
 static atomic_int duplicate_handles;
 static atomic_int unexpected_failures;
 
-static pthread_mutex_t io_gate_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t io_gate_condition = PTHREAD_COND_INITIALIZER;
-static int io_gate_operation;
-static int io_gate_entered;
-static int io_gate_release;
-static uint32_t read_offsets[8];
-static uint32_t write_offsets[8];
-static atomic_int read_call_count;
-static atomic_int write_call_count;
+
 
 static void io_gate_arm(int operation)
 {

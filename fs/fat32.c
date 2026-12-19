@@ -18,8 +18,10 @@
 #endif
 #ifdef VANTAOS_SELF_TEST
 #define FAT32_WRITE_DIAG(message) serial_write(message "\n")
+#define FAT32_DELETE_DIAG(message) serial_write(message "\n")
 #else
 #define FAT32_WRITE_DIAG(message) ((void)0)
+#define FAT32_DELETE_DIAG(message) ((void)0)
 #endif
 
 #define FAT32_MAX_CLUSTER 0x0FFFFFF7U
@@ -956,8 +958,13 @@ static int fat32_find_component(uint32_t directory, const char* name,
         if (next == FAT32_BAD_CLUSTER || next < 2U ||
             next > cluster_count + 1U)
             return 0;
+        /*
+         * VFAT LFN entries form one logical sequence and may straddle a
+         * directory-cluster boundary. Preserve the parser state while
+         * following the directory chain; only an intervening SFN/deleted
+         * entry or malformed LFN sequence resets it.
+         */
         cluster = next;
-        fat32_lfn_reset(&lfn);
     }
     return 0;
 }
@@ -1052,6 +1059,12 @@ static int fat32_parent_and_leaf(const char* path, uint32_t* parent, uint8_t lea
         if (length == 0U)
             return 0;
         component[length] = 0;
+        uint16_t component_utf16[FAT32_LFN_CHARS];
+        unsigned int component_utf16_length = 0U;
+        if (!fat32_lfn_encode_utf8(component, component_utf16,
+                                   &component_utf16_length))
+            return 0;
+        (void)component_utf16_length;
         cursor += length;
         while (*cursor == '/') cursor++;
 
@@ -1227,8 +1240,9 @@ static int fat32_leaf_name(const char* path, char name[256])
     for (unsigned int i = 0; i < leaf_length; i++)
     {
         unsigned char ch = (unsigned char)path[start + i];
-        if (ch < 32U || ch >= 127U || ch == ':' || ch == '*' ||
-            ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|')
+        if (ch < 32U || ch == 127U || ch == ':' || ch == '*' ||
+            ch == '?' || ch == '"' || ch == '<' || ch == '>' ||
+            ch == '|' || ch == '\\')
             return 0;
         name[i] = (char)ch;
     }
@@ -1284,17 +1298,12 @@ static int fat32_write_named_entry(uint32_t parent, const char* name,
                                    const uint8_t alias[11], uint8_t attributes,
                                    uint32_t first_cluster, uint32_t size)
 {
-    unsigned int length = 0U;
-    while (name && name[length])
-    {
-        if (length >= 255U || (unsigned char)name[length] >= 127U)
-            return 0;
-        length++;
-    }
-    if (!name || length == 0U)
+    uint16_t chars[FAT32_LFN_CHARS];
+    unsigned int utf16_length = 0U;
+    if (!fat32_lfn_encode_utf8(name, chars, &utf16_length))
         return 0;
     int needs_lfn = !fat32_name_matches_alias(name, alias);
-    unsigned int lfn_count = needs_lfn ? (length + 12U) / 13U : 0U;
+    unsigned int lfn_count = needs_lfn ? (utf16_length + 12U) / 13U : 0U;
     unsigned int slot_count = lfn_count + 1U;
     uint32_t lbas[21], offsets[21];
     if (!fat32_reserve_named_slots(parent, slot_count, lbas, offsets))
@@ -1302,10 +1311,6 @@ static int fat32_write_named_entry(uint32_t parent, const char* name,
 
     if (needs_lfn)
     {
-        uint16_t chars[260];
-        for (unsigned int i = 0; i < 260U; i++) chars[i] = 0xFFFFU;
-        for (unsigned int i = 0; i < length; i++) chars[i] = (uint8_t)name[i];
-        if (length < lfn_count * 13U) chars[length] = 0U;
         uint8_t checksum = fat32_lfn_checksum(alias);
         for (unsigned int physical = 0; physical < lfn_count; physical++)
         {
@@ -1330,7 +1335,7 @@ static int fat32_mark_slot_deleted(uint32_t lba, uint32_t offset)
 static int fat32_mark_entry_deleted(uint32_t directory, const fat32_slot_t* target)
 {
     if (!target || !target->found)
-        return 0;
+    { FAT32_DELETE_DIAG("VANTAOS_FAT32_DELETE_MARK_BAD_TARGET"); return 0; }
     uint32_t cluster = directory;
     uint32_t lfn_lbas[20], lfn_offsets[20];
     unsigned int lfn_count = 0U;
@@ -1339,15 +1344,15 @@ static int fat32_mark_entry_deleted(uint32_t directory, const fat32_slot_t* targ
     for (uint32_t steps = 0; steps < cluster_count; steps++)
     {
         uint32_t base = cluster_lba(cluster);
-        if (base == FAT32_INVALID_LBA) return 0;
+        if (base == FAT32_INVALID_LBA) { FAT32_DELETE_DIAG("VANTAOS_FAT32_DELETE_MARK_BAD_BASE"); return 0; }
         for (uint32_t sector = 0; sector < sectors_per_cluster; sector++)
         {
             uint32_t lba = base + sector;
-            if (!read_sector(lba, sector_buffer)) return 0;
+            if (!read_sector(lba, sector_buffer)) { FAT32_DELETE_DIAG("VANTAOS_FAT32_DELETE_MARK_READ_FAIL"); return 0; }
             for (uint32_t offset = 0; offset < 512U; offset += 32U)
             {
                 const uint8_t* entry = &sector_buffer[offset];
-                if (entry[0] == 0U) return 0;
+                if (entry[0] == 0U) { FAT32_DELETE_DIAG("VANTAOS_FAT32_DELETE_MARK_END_BEFORE_TARGET"); return 0; }
                 if (entry[0] == 0xE5U)
                 {
                     lfn_count = 0U;
@@ -1369,21 +1374,27 @@ static int fat32_mark_entry_deleted(uint32_t directory, const fat32_slot_t* targ
                 {
                     for (unsigned int i = 0; i < lfn_count; i++)
                         if (!fat32_mark_slot_deleted(lfn_lbas[i], lfn_offsets[i]))
-                            return 0;
-                    return fat32_mark_slot_deleted(lba, offset);
+                        { FAT32_DELETE_DIAG("VANTAOS_FAT32_DELETE_MARK_LFN_WRITE_FAIL"); return 0; }
+                    if (!fat32_mark_slot_deleted(lba, offset))
+                    { FAT32_DELETE_DIAG("VANTAOS_FAT32_DELETE_MARK_SFN_WRITE_FAIL"); return 0; }
+                    FAT32_DELETE_DIAG("VANTAOS_FAT32_DELETE_MARK_OK");
+                    return 1;
                 }
                 lfn_count = 0U;
                 fat32_lfn_reset(&lfn);
             }
         }
         uint32_t next;
-        if (!fat32_raw_entry(cluster, &next)) return 0;
-        if (next >= FAT32_EOC_MIN) return 0;
+        if (!fat32_raw_entry(cluster, &next)) { FAT32_DELETE_DIAG("VANTAOS_FAT32_DELETE_MARK_FAT_READ_FAIL"); return 0; }
+        if (next >= FAT32_EOC_MIN) { FAT32_DELETE_DIAG("VANTAOS_FAT32_DELETE_MARK_EOC_BEFORE_TARGET"); return 0; }
         if (next == FAT32_BAD_CLUSTER || next < 2U ||
-            next > cluster_count + 1U) return 0;
+            next > cluster_count + 1U) { FAT32_DELETE_DIAG("VANTAOS_FAT32_DELETE_MARK_BAD_NEXT"); return 0; }
+        /*
+         * Keep preceding LFN slots while advancing to the next cluster:
+         * one filename may occupy the tail of this cluster and the head of
+         * its successor.
+         */
         cluster = next;
-        lfn_count = 0U;
-        fat32_lfn_reset(&lfn);
     }
     return 0;
 }
@@ -1456,7 +1467,7 @@ int fat32_delete_path(const char* path)
         !fat32_find_entry(parent, leaf, &entry) || !entry.found ||
         (entry.attributes & 0x01U) != 0U ||
         (entry.attributes & 0x08U) != 0U)
-        return -1;
+    { FAT32_DELETE_DIAG("VANTAOS_FAT32_DELETE_LOOKUP_FAIL"); return -1; }
 
     if (entry.attributes & 0x10U)
     {
@@ -1467,7 +1478,7 @@ int fat32_delete_path(const char* path)
     }
 
     if (!fat32_mark_entry_deleted(parent, &entry))
-        return -1;
+    { FAT32_DELETE_DIAG("VANTAOS_FAT32_DELETE_MARK_FAIL"); return -1; }
     if (entry.first_cluster >= 2U)
         fat32_release_chain(entry.first_cluster);
     return 0;

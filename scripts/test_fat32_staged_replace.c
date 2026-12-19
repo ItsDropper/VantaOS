@@ -38,7 +38,8 @@ static int fail_next_root_flush;
 /* FAT32 mount diagnostics normally go to the kernel serial console. */
 void serial_write(const char* text)
 {
-    (void)text;
+    if (text)
+        fputs(text, stderr);
 }
 
 static void put16(uint8_t* bytes, uint16_t value)
@@ -167,6 +168,32 @@ static void expect_file_contents(const char* expected, uint32_t length)
     assert(memcmp(contents, expected, length) == 0);
 }
 
+static fat32_dirent_t find_named_entry(uint32_t directory,
+                                           const char* expected_name)
+{
+    fat32_dirent_t entries[32];
+    int count = fat32_list_directory(directory, entries, 32U);
+    assert(count >= 0);
+    for (int i = 0; i < count; ++i)
+        if (strcmp(entries[i].name, expected_name) == 0)
+            return entries[i];
+    fprintf(stderr, "Unicode FAT32 name was not found: %s\n", expected_name);
+    abort();
+}
+
+static void expect_named_contents(uint32_t directory, const char* name,
+                                  const char* expected, uint32_t length)
+{
+    fat32_dirent_t entry = find_named_entry(directory, name);
+    char contents[512];
+    assert(length < sizeof(contents));
+    assert(entry.size == length);
+    int read = fat32_read_file(entry.first_cluster, entry.size,
+                               contents, sizeof(contents));
+    assert(read == (int)length);
+    assert(memcmp(contents, expected, length) == 0);
+}
+
 static void initialize_test_volume(void)
 {
     disk_image = (uint8_t*)calloc((size_t)TEST_TOTAL_SECTORS,
@@ -263,6 +290,79 @@ int main(void)
     assert(empty_entry.first_cluster == 0U);
     assert(fat_entry(TEST_FAT1_LBA, before_truncate.first_cluster) == 0U);
     assert(fat_entry(TEST_FAT2_LBA, before_truncate.first_cluster) == 0U);
+
+    /*
+     * Exercise UTF-8 paths, UTF-16 LFN records, lookup, enumeration, rename,
+     * persistence, and nested directory traversal against the same disk.
+     */
+    const char* unicode_path = "/Åland_日本_😀.txt";
+    const char* unicode_name = "Åland_日本_😀.txt";
+    const char* renamed_unicode_path = "/Åland_日本_🚀.txt";
+    const char* renamed_unicode_name = "Åland_日本_🚀.txt";
+    const char unicode_payload[] = "Unicode FAT32 data: Привет, こんにちは, 😀";
+    assert(fat32_create_file(unicode_path) == 0);
+    fat32_dirent_t unicode_entry =
+        find_named_entry(fat32_root_cluster(), unicode_name);
+    assert(unicode_entry.size == 0U);
+    assert(fat32_write_file(unicode_path, unicode_payload,
+                            (uint32_t)(sizeof(unicode_payload) - 1U)) == 0);
+    expect_named_contents(fat32_root_cluster(), unicode_name, unicode_payload,
+                          (uint32_t)(sizeof(unicode_payload) - 1U));
+
+    fat32_initialize();
+    assert(fat32_is_mounted());
+    expect_named_contents(fat32_root_cluster(), unicode_name, unicode_payload,
+                          (uint32_t)(sizeof(unicode_payload) - 1U));
+    assert(fat32_rename_path(unicode_path, renamed_unicode_path) == 0);
+    expect_named_contents(fat32_root_cluster(), renamed_unicode_name,
+                          unicode_payload,
+                          (uint32_t)(sizeof(unicode_payload) - 1U));
+    assert(fat32_delete_path(renamed_unicode_path) == 0);
+
+    const char* unicode_directory_path = "/Δοκιμή_日本";
+    const char* unicode_directory_name = "Δοκιμή_日本";
+    const char* nested_unicode_path = "/Δοκιμή_日本/Привет.txt";
+    const char* nested_unicode_name = "Привет.txt";
+    assert(fat32_create_directory(unicode_directory_path) == 0);
+    fat32_dirent_t unicode_directory =
+        find_named_entry(fat32_root_cluster(), unicode_directory_name);
+    assert(unicode_directory.directory != 0U);
+    assert(fat32_create_file(nested_unicode_path) == 0);
+    const char nested_payload[] = "nested Unicode path";
+    assert(fat32_write_file(nested_unicode_path, nested_payload,
+                            (uint32_t)(sizeof(nested_payload) - 1U)) == 0);
+    expect_named_contents(unicode_directory.first_cluster, nested_unicode_name,
+                          nested_payload,
+                          (uint32_t)(sizeof(nested_payload) - 1U));
+    assert(fat32_delete_path(nested_unicode_path) == 0);
+    assert(fat32_delete_path(unicode_directory_path) == 0);
+
+    /* UTF-8 bytes must not be mistaken for UTF-16 LFN code units. */
+    const char* compact_unicode_path = "/漢字漢字漢字漢字.txt";
+    const char* compact_unicode_name = "漢字漢字漢字漢字.txt";
+    assert(fat32_create_file(compact_unicode_path) == 0);
+    (void)find_named_entry(fat32_root_cluster(), compact_unicode_name);
+    assert(fat32_write_file(compact_unicode_path, "unicode", 7U) == 0);
+    expect_named_contents(fat32_root_cluster(), compact_unicode_name,
+                          "unicode", 7U);
+    assert(fat32_delete_path(compact_unicode_path) == 0);
+
+    /* A 255-byte LFN spans all 20 VFAT entries and extends the directory. */
+    char maximum_component[256];
+    char maximum_path[258];
+    memset(maximum_component, 'x', 255U);
+    maximum_component[255] = 0;
+    maximum_path[0] = '/';
+    memcpy(&maximum_path[1], maximum_component, sizeof(maximum_component));
+    assert(fat32_create_file(maximum_path) == 0);
+    (void)find_named_entry(fat32_root_cluster(), maximum_component);
+    assert(fat32_delete_path(maximum_path) == 0);
+
+    const char malformed_utf8_path[] = {
+        '/', (char)0xC0, (char)0xAF, '.', 't', 'x', 't', 0
+    };
+    assert(fat32_create_file(malformed_utf8_path) == -1);
+    assert(fat32_create_file("/bad\\name.txt") == -1);
 
     puts("VANTAOS_FAT32_STAGED_REPLACEMENT_OK");
     free(disk_image);

@@ -271,27 +271,89 @@ int main(int argc, char** argv)
     vanta_gui_event_t event;
     if (vanta_gui_poll_event((uint32_t)window,
                              (vanta_gui_event_t*)(uintptr_t)0x7ffffffff000ULL) !=
-            -VANTA_EFAULT ||
-        vanta_gui_wait_event_timeout((uint32_t)window, &event, 30U) !=
-            1L ||
-        event.type != VANTA_GUI_EVENT_FOCUS_GAINED ||
-        vanta_gui_poll_event((uint32_t)window, &event) != 0L ||
-        vanta_gui_wait_event_timeout(
+        -VANTA_EFAULT)
+    {
+        static const char marker[] = "VANTAOS_GUI_INVALID_POLL_CONTRACT_MISMATCH\\n";
+        (void)vanta_write(marker, sizeof(marker) - 1U);
+        goto gui_event_test_fail;
+    }
+    {
+        static const char marker[] = "VANTAOS_GUI_INVALID_POLL_OK\\n";
+        (void)vanta_write(marker, sizeof(marker) - 1U);
+    }
+
+    long focus_wait = vanta_gui_wait_event_timeout((uint32_t)window, &event, 30U);
+    if (focus_wait != 1L)
+    {
+        static const char marker[] = "VANTAOS_GUI_FOCUS_WAIT_NO_EVENT\\n";
+        (void)vanta_write(marker, sizeof(marker) - 1U);
+        goto gui_event_test_fail;
+    }
+    if (event.type != VANTA_GUI_EVENT_FOCUS_GAINED)
+    {
+        static const char marker[] = "VANTAOS_GUI_FOCUS_EVENT_WRONG_TYPE\\n";
+        (void)vanta_write(marker, sizeof(marker) - 1U);
+        goto gui_event_test_fail;
+    }
+    if (vanta_gui_poll_event((uint32_t)window, &event) != 0L)
+    {
+        static const char marker[] = "VANTAOS_GUI_EVENT_QUEUE_NOT_EMPTY\\n";
+        (void)vanta_write(marker, sizeof(marker) - 1U);
+        goto gui_event_test_fail;
+    }
+    if (vanta_gui_wait_event_timeout(
             (uint32_t)window,
             (vanta_gui_event_t*)(uintptr_t)0x7ffffffff000ULL, 1U) !=
-            -VANTA_EFAULT ||
-        vanta_gui_wait_event_timeout((uint32_t)window, &event,
-                                     VANTA_GUI_WAIT_MAX_TIMEOUT_MS + 1U) !=
-            -VANTA_EINVAL ||
-        vanta_gui_wait_event_timeout((uint32_t)window, &event, 30U) != 0L ||
-        vanta_gui_close_window(UINT32_MAX) != -VANTA_EBADF ||
-        vanta_gui_close_window((uint32_t)window) != 0L ||
-        vanta_gui_close_window((uint32_t)window) != -VANTA_EBADF)
+        -VANTA_EFAULT)
     {
-        (void)vanta_gui_close_window((uint32_t)window);
-        (void)vanta_write(failure, sizeof(failure) - 1U);
-        return 6;
+        static const char marker[] = "VANTAOS_GUI_INVALID_WAIT_CONTRACT_MISMATCH\\n";
+        (void)vanta_write(marker, sizeof(marker) - 1U);
+        goto gui_event_test_fail;
     }
+    if (vanta_gui_wait_event_timeout((uint32_t)window, &event,
+                                     VANTA_GUI_WAIT_MAX_TIMEOUT_MS + 1U) !=
+        -VANTA_EINVAL)
+    {
+        static const char marker[] = "VANTAOS_GUI_TIMEOUT_BOUND_MISMATCH\\n";
+        (void)vanta_write(marker, sizeof(marker) - 1U);
+        goto gui_event_test_fail;
+    }
+    if (vanta_gui_wait_event_timeout((uint32_t)window, &event, 30U) != 0L)
+    {
+        static const char marker[] = "VANTAOS_GUI_TIMEOUT_DID_NOT_EXPIRE\\n";
+        (void)vanta_write(marker, sizeof(marker) - 1U);
+        goto gui_event_test_fail;
+    }
+    if (vanta_gui_close_window(UINT32_MAX) != -VANTA_EBADF)
+    {
+        static const char marker[] = "VANTAOS_GUI_INVALID_CLOSE_MISMATCH\\n";
+        (void)vanta_write(marker, sizeof(marker) - 1U);
+        goto gui_event_test_fail;
+    }
+    if (vanta_gui_close_window((uint32_t)window) != 0L)
+    {
+        static const char marker[] = "VANTAOS_GUI_VALID_CLOSE_MISMATCH\\n";
+        (void)vanta_write(marker, sizeof(marker) - 1U);
+        goto gui_event_test_fail;
+    }
+    if (vanta_gui_close_window((uint32_t)window) != -VANTA_EBADF)
+    {
+        static const char marker[] = "VANTAOS_GUI_DOUBLE_CLOSE_MISMATCH\\n";
+        (void)vanta_write(marker, sizeof(marker) - 1U);
+        goto gui_event_test_fail;
+    }
+    {
+        static const char marker[] = "VANTAOS_GUI_EVENT_ABI_OK\\n";
+        (void)vanta_write(marker, sizeof(marker) - 1U);
+    }
+    goto gui_event_test_done;
+
+gui_event_test_fail:
+    (void)vanta_gui_close_window((uint32_t)window);
+    (void)vanta_write(failure, sizeof(failure) - 1U);
+    return 6;
+
+gui_event_test_done:
 
     static const char gui_success[] = "VANTAOS_USER_GUI_SYSCALL_OK\n";
     (void)vanta_write(gui_success, sizeof(gui_success) - 1U);

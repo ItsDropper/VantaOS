@@ -336,6 +336,23 @@ int main(void)
     assert(fat32_delete_path(nested_unicode_path) == 0);
     assert(fat32_delete_path(unicode_directory_path) == 0);
 
+    /* A 255-byte LFN spans all 20 VFAT entries and extends the directory. */
+    char maximum_component[256];
+    char maximum_path[258];
+    memset(maximum_component, 'x', 255U);
+    maximum_component[255] = 0;
+    maximum_path[0] = '/';
+    memcpy(&maximum_path[1], maximum_component, sizeof(maximum_component));
+    assert(fat32_create_file(maximum_path) == 0);
+    (void)find_named_entry(fat32_root_cluster(), maximum_component);
+    assert(fat32_delete_path(maximum_path) == 0);
+
+    const char malformed_utf8_path[] = {
+        '/', (char)0xC0, (char)0xAF, '.', 't', 'x', 't', 0
+    };
+    assert(fat32_create_file(malformed_utf8_path) == -1);
+    assert(fat32_create_file("/bad\\\\name.txt") == -1);
+
     puts("VANTAOS_FAT32_STAGED_REPLACEMENT_OK");
     free(disk_image);
     disk_image = NULL;

@@ -38,7 +38,8 @@ static int fail_next_root_flush;
 /* FAT32 mount diagnostics normally go to the kernel serial console. */
 void serial_write(const char* text)
 {
-    (void)text;
+    if (text)
+        fputs(text, stderr);
 }
 
 static void put16(uint8_t* bytes, uint16_t value)

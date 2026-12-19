@@ -41,6 +41,15 @@ int filesystem_list(uint32_t d, uint32_t* ids, unsigned int c)
 { (void)d; (void)ids; (void)c; return 0; }
 int filesystem_read(uint32_t id, char* b, unsigned int c)
 { (void)id; (void)b; (void)c; return 0; }
+enum
+{
+    IO_GATE_NONE = 0,
+    IO_GATE_READ = 1,
+    IO_GATE_WRITE = 2
+};
+
+static void io_gate_block_if_armed(int operation);
+
 int filesystem_read_range(uint32_t id, uint32_t offset, char* buffer,
                           uint32_t length)
 {
@@ -81,13 +90,6 @@ uint32_t filesystem_root(void) { return 0; }
 static atomic_int owner[MAX_HANDLES];
 static atomic_int duplicate_handles;
 static atomic_int unexpected_failures;
-
-enum
-{
-    IO_GATE_NONE = 0,
-    IO_GATE_READ = 1,
-    IO_GATE_WRITE = 2
-};
 
 static pthread_mutex_t io_gate_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t io_gate_condition = PTHREAD_COND_INITIALIZER;

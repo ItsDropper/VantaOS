@@ -112,7 +112,7 @@ static void io_gate_arm(int operation)
 static void io_gate_wait_until_entered(void)
 {
     struct timespec deadline;
-    assert(clock_gettime(CLOCK_REALTIME, &deadline) == 0);
+    assert(timespec_get(&deadline, TIME_UTC) == TIME_UTC);
     deadline.tv_sec += 5;
 
     assert(pthread_mutex_lock(&io_gate_mutex) == 0);

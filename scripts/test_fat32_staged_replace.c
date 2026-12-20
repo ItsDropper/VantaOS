@@ -388,14 +388,14 @@ int main(void)
 
     const uint32_t moved_parent = find_named_directory(move_to,
                                                         "parent-moved");
-    const uint32_t moved_child = find_named_directory(moved_parent, "child");
+    const uint32_t moved_child = find_named_directory(moved_parent, "CHILD");
     assert(fat32_rename_path("/MOVE_TO/parent-moved",
                              "/MOVE_TO/parent-moved/child/again") == -1);
     /* The moved directory's ".." must now point to MOVE_TO, not MOVE_FROM. */
     assert(fat32_rename_path("/MOVE_TO",
                              "/MOVE_TO/parent-moved/child/loop") == -1);
     assert(fat32_create_file("/MOVE_TO/parent-moved/child/after-move.txt") == 0);
-    expect_named_contents(moved_child, "nested.txt", nested_move_payload,
+    expect_named_contents(moved_child, "NESTED.TXT", nested_move_payload,
                           (uint32_t)(sizeof(nested_move_payload) - 1U));
 
     fat32_initialize();
@@ -405,8 +405,8 @@ int main(void)
     const uint32_t remounted_parent =
         find_named_directory(remounted_move_to, "parent-moved");
     const uint32_t remounted_child =
-        find_named_directory(remounted_parent, "child");
-    expect_named_contents(remounted_child, "nested.txt", nested_move_payload,
+        find_named_directory(remounted_parent, "CHILD");
+    expect_named_contents(remounted_child, "NESTED.TXT", nested_move_payload,
                           (uint32_t)(sizeof(nested_move_payload) - 1U));
     expect_named_contents(remounted_move_to, "payload-renamed.txt", move_payload,
                           (uint32_t)(sizeof(move_payload) - 1U));

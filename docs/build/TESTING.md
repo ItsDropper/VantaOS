@@ -12,6 +12,16 @@ FAT32 currently accepts only writable 512-byte-sector devices. Device selection 
 
 The staged-replacement host fixture corrupts both FAT mirrors and verifies that full-file and ranged reads fail closed for invalid links, self-loops, and multi-cluster cycles. The read paths use constant-space Floyd cycle detection so a corrupt chain cannot satisfy a size-bounded read by returning the same cluster contents repeatedly. The test restores the original chain and verifies the file remains readable afterward.
 
+## Terminal quoted path arguments
+
+The ring-3 terminal path parser accepts one or two path operands with whitespace
+preserved inside single or double quotes. Backslash escapes the following byte
+in either quoted or unquoted operands. The host regression covers spaces,
+tabs, UTF-8 bytes, escaped whitespace and quotes, missing operands, empty
+quotes, unterminated quotes, dangling escapes, and unexpected extra operands.
+This is argument parsing only; path existence and filesystem permissions are
+still checked by the normal VFS calls.
+
 ## Terminal path resolution
 
 The host regression test compiles the same `userspace/include/vanta/path.h` helper used by Terminal. It covers absolute and relative paths, repeated separators, `.` and `..` normalization, attempts to walk above root, invalid arguments, and output-buffer limits. It tests lexical normalization only; it does not prove that a path exists or that the filesystem grants access.

@@ -156,6 +156,10 @@ The strict FAT32 LFN host regression validates canonical UTF-8 decoding into UTF
 
 The host-only `scripts/test_fat32_staged_replace.c` test mounts a disposable in-memory FAT32 volume through a fault-injected block-device stub. It verifies that a data-write failure before the directory-entry commit preserves the previous file contents, that a failed directory-sector flush retains both potentially reachable chains, and that a later successful replacement reclaims the now-obsolete chain. This validates the staged software ordering and conservative error handling. It does not simulate power loss between arbitrary sector writes, provide a journal, or prove crash-atomic FAT mirror updates.
 
+## FAT32 cross-directory moves
+
+The in-memory FAT32 device regression moves regular files and directory subtrees between directories, verifies file contents before and after remount, and checks that a moved directory's on-disk \`..\` entry follows its new parent. It rejects occupied destinations and attempts to move a directory into itself or a descendant. The implementation publishes the destination before updating directory ancestry and unlinking the old name; ambiguous failures may leave duplicate names, but do not deliberately free or orphan the moved object's cluster chain. This remains non-journaled and is not a power-loss atomic transaction.
+
 ## VFS open-file operation lifetime
 
 The host-only `scripts/test_vfs_handles.c` test blocks backend reads and writes with a condition-variable gate while another thread attempts I/O, close, and slot allocation on the same global handle. The active operation must retain the slot, competing I/O and close must fail without advancing or freeing it, and the next sequential operation must observe the exact updated offset. Reopening after a completed close must start at offset zero. The test also retains the existing four-thread open/close stress and slot-exhaustion checks. VFS uses a non-blocking per-handle reservation: callers retry a same-handle operation or close that returns `-1`; no spinlock is held across filesystem I/O.

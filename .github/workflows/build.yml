@@ -588,7 +588,7 @@ jobs:
             -o /tmp/vantaos-fat32-lfn-test
           /tmp/vantaos-fat32-lfn-test
 
-      - name: Test staged FAT32 whole-file replacement under write and flush failures
+      - name: Test FAT32 replacement, Unicode names, and cross-directory moves
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -DVANTAOS_SELF_TEST -Iinclude -Ifs \
             scripts/test_fat32_staged_replace.c fs/fat32.c fs/fat32_lfn.c \

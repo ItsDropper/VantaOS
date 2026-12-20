@@ -177,8 +177,22 @@ static fat32_dirent_t find_named_entry(uint32_t directory,
     for (int i = 0; i < count; ++i)
         if (strcmp(entries[i].name, expected_name) == 0)
             return entries[i];
-    fprintf(stderr, "Unicode FAT32 name was not found: %s\n", expected_name);
+    fprintf(stderr, "FAT32 name missing: %s in cluster %u (entries=%d)\n",
+            expected_name, directory, count);
+    for (int i = 0; i < count; ++i)
+        fprintf(stderr, "  entry[%d]=%s dir=%u cluster=%u size=%u\n",
+                i, entries[i].name, entries[i].directory,
+                entries[i].first_cluster, entries[i].size);
     abort();
+}
+
+static uint32_t find_named_directory(uint32_t directory,
+                                     const char* name)
+{
+    fat32_dirent_t entry = find_named_entry(directory, name);
+    assert(entry.directory != 0U);
+    assert(entry.first_cluster >= 2U);
+    return entry.first_cluster;
 }
 
 static void expect_named_contents(uint32_t directory, const char* name,
@@ -336,6 +350,77 @@ int main(void)
                           (uint32_t)(sizeof(nested_payload) - 1U));
     assert(fat32_delete_path(nested_unicode_path) == 0);
     assert(fat32_delete_path(unicode_directory_path) == 0);
+
+    /*
+     * Cross-directory file and directory moves retain contents, update "..",
+     * and reject occupied destinations and moves into the moved subtree.
+     */
+    assert(fat32_create_directory("/MOVE_FROM") == 0);
+    assert(fat32_create_directory("/MOVE_TO") == 0);
+    const uint32_t move_to = find_named_directory(fat32_root_cluster(),
+                                                   "MOVE_TO");
+
+    assert(fat32_create_file("/MOVE_FROM/payload.txt") == 0);
+    const char move_payload[] = "cross-directory move payload";
+    assert(fat32_write_file("/MOVE_FROM/payload.txt", move_payload,
+                            (uint32_t)(sizeof(move_payload) - 1U)) == 0);
+    assert(fat32_rename_path("/MOVE_FROM/payload.txt",
+                             "/MOVE_TO/payload-renamed.txt") == 0);
+    assert(fat32_delete_path("/MOVE_FROM/payload.txt") == -1);
+    expect_named_contents(move_to, "payload-renamed.txt", move_payload,
+                          (uint32_t)(sizeof(move_payload) - 1U));
+
+    assert(fat32_create_file("/MOVE_FROM/collision.txt") == 0);
+    assert(fat32_create_file("/MOVE_TO/occupied.txt") == 0);
+    assert(fat32_rename_path("/MOVE_FROM/collision.txt",
+                             "/MOVE_TO/occupied.txt") == -1);
+    assert(fat32_delete_path("/MOVE_FROM/collision.txt") == 0);
+
+    assert(fat32_create_directory("/MOVE_FROM/parent") == 0);
+    assert(fat32_create_directory("/MOVE_FROM/parent/child") == 0);
+    assert(fat32_create_file("/MOVE_FROM/parent/child/nested.txt") == 0);
+    const char nested_move_payload[] = "directory subtree survives move";
+    assert(fat32_write_file("/MOVE_FROM/parent/child/nested.txt",
+                            nested_move_payload,
+                            (uint32_t)(sizeof(nested_move_payload) - 1U)) == 0);
+    assert(fat32_rename_path("/MOVE_FROM/parent",
+                             "/MOVE_TO/parent-moved") == 0);
+
+    const uint32_t moved_parent = find_named_directory(move_to,
+                                                        "parent-moved");
+    const uint32_t moved_child = find_named_directory(moved_parent, "CHILD");
+    assert(fat32_rename_path("/MOVE_TO/parent-moved",
+                             "/MOVE_TO/parent-moved/child/again") == -1);
+    /* The moved directory's ".." must now point to MOVE_TO, not MOVE_FROM. */
+    assert(fat32_rename_path("/MOVE_TO",
+                             "/MOVE_TO/parent-moved/child/loop") == -1);
+    assert(fat32_create_file("/MOVE_TO/parent-moved/child/after-move.txt") == 0);
+    expect_named_contents(moved_child, "NESTED.TXT", nested_move_payload,
+                          (uint32_t)(sizeof(nested_move_payload) - 1U));
+
+    fat32_initialize();
+    assert(fat32_is_mounted());
+    const uint32_t remounted_move_to =
+        find_named_directory(fat32_root_cluster(), "MOVE_TO");
+    const uint32_t remounted_parent =
+        find_named_directory(remounted_move_to, "parent-moved");
+    const uint32_t remounted_child =
+        find_named_directory(remounted_parent, "CHILD");
+    expect_named_contents(remounted_child, "NESTED.TXT", nested_move_payload,
+                          (uint32_t)(sizeof(nested_move_payload) - 1U));
+    expect_named_contents(remounted_move_to, "payload-renamed.txt", move_payload,
+                          (uint32_t)(sizeof(move_payload) - 1U));
+
+    assert(fat32_rename_path("/MOVE_TO/parent-moved",
+                             "/MOVE_FROM/parent-restored") == 0);
+    assert(fat32_delete_path("/MOVE_FROM/parent-restored/child/after-move.txt") == 0);
+    assert(fat32_delete_path("/MOVE_FROM/parent-restored/child/nested.txt") == 0);
+    assert(fat32_delete_path("/MOVE_FROM/parent-restored/child") == 0);
+    assert(fat32_delete_path("/MOVE_FROM/parent-restored") == 0);
+    assert(fat32_delete_path("/MOVE_TO/occupied.txt") == 0);
+    assert(fat32_delete_path("/MOVE_TO/payload-renamed.txt") == 0);
+    assert(fat32_delete_path("/MOVE_FROM") == 0);
+    assert(fat32_delete_path("/MOVE_TO") == 0);
 
     /* UTF-8 bytes must not be mistaken for UTF-16 LFN code units. */
     const char* compact_unicode_path = "/漢字漢字漢字漢字.txt";

@@ -197,25 +197,24 @@ static uint32_t next_cluster(uint32_t cluster)
 }
 
 /*
- * Constant-space cycle detection for a file-chain traversal (Brent's
- * algorithm). A size-bounded read must not silently return repeated cluster
- * contents when a corrupt FAT chain loops before the requested bytes end.
+ * Constant-space Floyd cycle detection for file-chain traversal. The read
+ * cursor advances one link while the fast cursor advances two. A meeting
+ * point proves that the FAT chain is cyclic; an end marker disables the
+ * detector while allowing the read cursor to finish its valid prefix.
  */
 typedef struct
 {
     uint32_t current;
-    uint32_t checkpoint;
-    uint32_t power;
-    uint32_t span;
+    uint32_t fast;
+    int cycle_check_active;
 } fat32_read_chain_t;
 
 static void fat32_read_chain_init(fat32_read_chain_t* chain,
                                   uint32_t first_cluster)
 {
     chain->current = first_cluster;
-    chain->checkpoint = first_cluster;
-    chain->power = 1U;
-    chain->span = 0U;
+    chain->fast = first_cluster;
+    chain->cycle_check_active = 1;
 }
 
 static int fat32_read_chain_advance(fat32_read_chain_t* chain)
@@ -223,20 +222,28 @@ static int fat32_read_chain_advance(fat32_read_chain_t* chain)
     uint32_t next = next_cluster(chain->current);
     if (next == FAT32_MAX_CLUSTER || next == FAT32_BAD_CLUSTER)
         return 0;
-
     chain->current = next;
-    chain->span++;
-    if (chain->current == chain->checkpoint)
-        return 0;
 
-    if (chain->span == chain->power)
+    if (!chain->cycle_check_active)
+        return 1;
+
+    uint32_t fast_next = next_cluster(chain->fast);
+    if (fast_next == FAT32_MAX_CLUSTER || fast_next == FAT32_BAD_CLUSTER)
     {
-        chain->checkpoint = chain->current;
-        chain->power = chain->power <= UINT32_MAX / 2U ?
-            chain->power * 2U : UINT32_MAX;
-        chain->span = 0U;
+        chain->cycle_check_active = 0;
+        return 1;
     }
-    return 1;
+
+    uint32_t fast_next_next = next_cluster(fast_next);
+    if (fast_next_next == FAT32_MAX_CLUSTER ||
+        fast_next_next == FAT32_BAD_CLUSTER)
+    {
+        chain->cycle_check_active = 0;
+        return 1;
+    }
+
+    chain->fast = fast_next_next;
+    return chain->current != chain->fast;
 }
 
 static void short_name(

@@ -9,6 +9,7 @@
 #include <vanta/theme.h>
 #include <vanta/design.h>
 #include <vanta/path.h>
+#include <vanta/shell_path.h>
 
 #define PROCESS_USER_MAX_ARGS 16U
 #define LINE_CAPACITY 256U
@@ -552,34 +553,11 @@ static void command_cat(const char* path)
     write_text("\n");
 }
 
-static int split_two_paths(char* arguments, char** source, char** destination)
+static int split_two_paths(char* arguments, char** source,
+                           char** destination)
 {
-    while (*arguments == ' ')
-        arguments++;
-    if (!*arguments)
-        return 0;
-    *source = arguments;
-    while (*arguments && *arguments != ' ')
-        arguments++;
-    if (!*arguments)
-        return 0;
-    *arguments++ = '\0';
-    while (*arguments == ' ')
-        arguments++;
-    if (!*arguments)
-        return 0;
-    *destination = arguments;
-    while (*arguments && *arguments != ' ')
-        arguments++;
-    if (*arguments)
-    {
-        *arguments++ = '\0';
-        while (*arguments == ' ')
-            arguments++;
-        if (*arguments)
-            return 0;
-    }
-    return 1;
+    return vanta_shell_parse_two_path_arguments(arguments, source,
+                                                  destination);
 }
 
 static void command_make_directory(const char* path)
@@ -995,19 +973,55 @@ static void execute_line(char* command)
     else if (string_equals(command, "cd"))
         command_change_directory("/");
     else if (starts_with(command, "cd "))
-        command_change_directory(command + 3);
+    {
+        char *path = 0;
+        if (vanta_shell_parse_path_argument(command + 3, &path))
+            command_change_directory(path);
+        else
+            write_text("cd: usage: cd <directory> (quote paths containing spaces)\\n");
+    }
     else if (string_equals(command, "ls"))
         command_list(current_directory);
     else if (starts_with(command, "ls "))
-        command_list(command + 3);
+    {
+        char *path = 0;
+        if (vanta_shell_parse_path_argument(command + 3, &path))
+            command_list(path);
+        else
+            write_text("ls: usage: ls [path] (quote paths containing spaces)\\n");
+    }
     else if (starts_with(command, "cat "))
-        command_cat(command + 4);
+    {
+        char *path = 0;
+        if (vanta_shell_parse_path_argument(command + 4, &path))
+            command_cat(path);
+        else
+            write_text("cat: usage: cat <path> (quote paths containing spaces)\\n");
+    }
     else if (starts_with(command, "mkdir "))
-        command_make_directory(command + 6);
+    {
+        char *path = 0;
+        if (vanta_shell_parse_path_argument(command + 6, &path))
+            command_make_directory(path);
+        else
+            write_text("mkdir: usage: mkdir <path> (quote paths containing spaces)\\n");
+    }
     else if (starts_with(command, "touch "))
-        command_touch(command + 6);
+    {
+        char *path = 0;
+        if (vanta_shell_parse_path_argument(command + 6, &path))
+            command_touch(path);
+        else
+            write_text("touch: usage: touch <path> (quote paths containing spaces)\\n");
+    }
     else if (starts_with(command, "rm "))
-        command_remove_file(command + 3);
+    {
+        char *path = 0;
+        if (vanta_shell_parse_path_argument(command + 3, &path))
+            command_remove_file(path);
+        else
+            write_text("rm: usage: rm <file> (quote paths containing spaces)\\n");
+    }
     else if (starts_with(command, "cp "))
         command_copy_file(command + 3);
     else if (starts_with(command, "mv "))

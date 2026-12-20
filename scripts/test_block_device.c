@@ -187,6 +187,18 @@ int main(void)
     assert(write_calls == writes_before_live_attempt);
     assert(block_device_read(&device, 0U, 1U, output) == BLOCK_STATUS_OK);
     assert(block_device_unregister(&device) == BLOCK_STATUS_OK);
+
+    /* An installed UEFI system opts in by omitting the live-media read-only flag. */
+    test_boot_info.source = VANTA_BOOT_SOURCE_UEFI;
+    test_boot_info.flags = 0U;
+    initialize_device(&device, "uefi-installed-disk", &full_ops);
+    unsigned writes_before_installed = write_calls;
+    assert(block_device_register_disk(&device) == BLOCK_STATUS_OK);
+    assert((device.flags & BLOCK_DEVICE_READ_ONLY) == 0U);
+    assert(block_device_write(&device, 1U, 1U, input) == BLOCK_STATUS_OK);
+    assert(write_calls == writes_before_installed + 1U);
+    assert(block_device_unregister(&device) == BLOCK_STATUS_OK);
+
     test_boot_info.source = VANTA_BOOT_SOURCE_MULTIBOOT1;
     test_boot_info.flags = 0U;
 

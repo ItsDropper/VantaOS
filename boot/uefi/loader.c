@@ -240,11 +240,44 @@ static UINT32 normalize_efi_memory_type(UINT32 type)
     }
 }
 
+static int installed_storage_writes_allowed(EFI_FILE_PROTOCOL* root)
+{
+    static const char expected[] = "VANTAOS_INSTALLED_SYSTEM=1\n";
+    EFI_FILE_PROTOCOL* marker = NULL;
+    UINT8 contents[sizeof(expected) - 1U];
+    UINT8 trailing = 0U;
+    UINTN bytes_read = sizeof(contents);
+    UINTN trailing_read = 1U;
+
+    if (!root || EFI_ERROR(uefi_call_wrapper(
+            root->Open, 5, root, &marker,
+            L"\\EFI\\VANTA\\WRITABLE.CFG", EFI_FILE_MODE_READ, 0U)) ||
+        !marker)
+        return 0;
+
+    EFI_STATUS status = uefi_call_wrapper(
+        marker->Read, 3, marker, &bytes_read, contents);
+    int valid = !EFI_ERROR(status) && bytes_read == sizeof(contents);
+    for (UINTN i = 0U; valid && i < sizeof(contents); ++i)
+        if (contents[i] != (UINT8)expected[i])
+            valid = 0;
+
+    if (valid) {
+        status = uefi_call_wrapper(
+            marker->Read, 3, marker, &trailing_read, &trailing);
+        valid = !EFI_ERROR(status) && trailing_read == 0U;
+    }
+
+    uefi_call_wrapper(marker->Close, 1, marker);
+    return valid;
+}
+
 static EFI_STATUS open_kernel_file(
     EFI_HANDLE image_handle,
     EFI_FILE_PROTOCOL** out_file,
     UINT8** out_contents,
-    UINTN* out_size
+    UINTN* out_size,
+    int* out_allow_storage_writes
 )
 {
     EFI_STATUS status;
@@ -273,6 +306,13 @@ static EFI_STATUS open_kernel_file(
     status = uefi_call_wrapper(filesystem->OpenVolume, 2, filesystem, &root);
     if (EFI_ERROR(status) || !root)
         return EFI_LOAD_ERROR;
+
+    if (!out_allow_storage_writes)
+    {
+        uefi_call_wrapper(root->Close, 1, root);
+        return EFI_INVALID_PARAMETER;
+    }
+    *out_allow_storage_writes = installed_storage_writes_allowed(root);
 
     status = uefi_call_wrapper(
         root->Open, 5, root, &file, UEFI_KERNEL_PATH,
@@ -917,8 +957,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE* system_tab
     EFI_FILE_PROTOCOL* unused_file = NULL;
     UINT8* kernel_file = NULL;
     UINTN kernel_file_size = 0;
+    int allow_storage_writes = 0;
     status = open_kernel_file(
-        image_handle, &unused_file, &kernel_file, &kernel_file_size
+        image_handle, &unused_file, &kernel_file, &kernel_file_size,
+        &allow_storage_writes
     );
     if (EFI_ERROR(status))
     {
@@ -950,8 +992,12 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE* system_tab
     boot_info->struct_size = sizeof(*boot_info);
     boot_info->version = VANTA_BOOT_INFO_VERSION;
     boot_info->source = VANTA_BOOT_SOURCE_UEFI;
-    boot_info->flags |= VANTA_BOOT_FLAG_STORAGE_READ_ONLY;
-    serial_write("VANTAOS_UEFI_STORAGE_POLICY_READ_ONLY\n");
+    if (allow_storage_writes)
+        serial_write("VANTAOS_UEFI_STORAGE_POLICY_WRITABLE\n");
+    else {
+        boot_info->flags |= VANTA_BOOT_FLAG_STORAGE_READ_ONLY;
+        serial_write("VANTAOS_UEFI_STORAGE_POLICY_READ_ONLY\n");
+    }
 
     UINT64 framebuffer_size = 0;
     status = collect_graphics(boot_info, &framebuffer_size);

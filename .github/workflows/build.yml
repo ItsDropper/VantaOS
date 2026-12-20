@@ -125,7 +125,7 @@ jobs:
 
       - name: Test bounded UEFI recovery load-option parsing
         run: |
-          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \\
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
             scripts/test_uefi_boot_options.c -o /tmp/vantaos-uefi-boot-options-test
           /tmp/vantaos-uefi-boot-options-test
 

@@ -40,6 +40,10 @@ int vfs_open(
     uint32_t flags
 );
 
+/*
+ * A handle permits one in-flight read or write at a time. A competing
+ * operation returns -1 and may be retried after the active operation ends.
+ */
 int vfs_read(
     int handle,
     char* buffer,
@@ -52,6 +56,10 @@ int vfs_write(
     unsigned int length
 );
 
+/*
+ * Close returns -1 while an operation is using the handle; retry after that
+ * operation completes. A busy handle is never released or reused.
+ */
 int vfs_close(int handle);
 
 int vfs_create_file(const char* path);

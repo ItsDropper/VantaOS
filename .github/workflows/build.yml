@@ -452,7 +452,7 @@ jobs:
             -o /tmp/vantaos-usb-device-model-test
           /tmp/vantaos-usb-device-model-test
 
-      - name: Test VFS open-file table under concurrent open/close
+      - name: Test VFS handle ownership, same-handle I/O exclusion, and close lifetime
         run: |
           gcc -std=gnu11 -O2 -Wall -Wextra -Werror \
             -Iscripts/test_stubs_smp -Iinclude \

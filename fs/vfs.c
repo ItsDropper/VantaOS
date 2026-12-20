@@ -12,13 +12,16 @@
 
 /*
  * open_files[] is global and shared by every CPU and every user process.
- * All slot claims, releases, snapshots, and position updates run under
- * open_files_lock so two CPUs can never be handed the same handle. The lock
- * is always taken before (never inside) filesystem_lock and is never held
- * across filesystem calls, so it cannot invert with the filesystem lock.
+ * Slot state and each handle's non-blocking I/O reservation are protected by
+ * open_files_lock. At most one read/write may be active on a given handle;
+ * competing I/O and close attempts fail fast while that reservation is held.
+ * The reservation spans the filesystem call, but the spinlock never does.
+ * This keeps offsets and slot lifetime stable without holding a spinlock over
+ * potentially slow storage I/O or inverting the filesystem's internal locks.
  */
 static spinlock_t open_files_lock = SPINLOCK_INITIALIZER;
 static vfs_file_t open_files[VFS_MAX_OPEN_FILES];
+static uint8_t open_file_io_active[VFS_MAX_OPEN_FILES];
 static int initialized;
 
 static int vfs_node_path(
@@ -33,10 +36,16 @@ static void vfs_clear_slot_locked(unsigned int handle)
     open_files[handle].position = 0;
     open_files[handle].flags = 0;
     open_files[handle].used = 0;
+    open_file_io_active[handle] = 0U;
 }
 
-/* Copy a live handle that carries required_flag; fails if it is closed. */
-static int vfs_snapshot_handle(
+/*
+ * Reserve one open-file slot for an I/O operation and take a stable snapshot.
+ * Reservations are deliberately non-blocking: a second operation on the same
+ * handle receives -1 and may retry. The reservation prevents close/reuse until
+ * vfs_finish_io() releases it.
+ */
+static int vfs_begin_io(
     int handle,
     uint32_t required_flag,
     vfs_file_t* out
@@ -44,23 +53,33 @@ static int vfs_snapshot_handle(
 {
     uint64_t lock_flags = spinlock_lock_irqsave(&open_files_lock);
     int ok = open_files[handle].used &&
-             (open_files[handle].flags & required_flag) != 0U;
+             (open_files[handle].flags & required_flag) != 0U &&
+             open_file_io_active[handle] == 0U;
     if (ok)
+    {
+        open_file_io_active[handle] = 1U;
         *out = open_files[handle];
+    }
     spinlock_unlock_irqrestore(&open_files_lock, lock_flags);
     return ok;
 }
 
-/* Advance the position only if the same file is still open on the slot. */
-static void vfs_advance_position(
+/* Update the offset and release the reservation as one atomic table change. */
+static void vfs_finish_io(
     int handle,
     uint32_t node_id,
-    uint32_t amount
+    int result
 )
 {
     uint64_t lock_flags = spinlock_lock_irqsave(&open_files_lock);
-    if (open_files[handle].used && open_files[handle].node_id == node_id)
-        open_files[handle].position += amount;
+    if (open_files[handle].used &&
+        open_files[handle].node_id == node_id &&
+        open_file_io_active[handle] != 0U)
+    {
+        if (result > 0)
+            open_files[handle].position += (uint32_t)result;
+        open_file_io_active[handle] = 0U;
+    }
     spinlock_unlock_irqrestore(&open_files_lock, lock_flags);
 }
 
@@ -149,6 +168,8 @@ int vfs_open(
         open_files[i].position = 0;
         open_files[i].flags = flags;
         open_files[i].used = 1;
+        open_file_io_active[i] =
+            (flags & VFS_OPEN_TRUNCATE) != 0U ? 1U : 0U;
         slot = (int)i;
         break;
     }
@@ -160,8 +181,9 @@ int vfs_open(
     if (flags & VFS_OPEN_TRUNCATE)
     {
         /*
-         * The slot is claimed but its handle has not been returned yet, so no
-         * other caller can reach it while the filesystem work runs unlocked.
+         * Keep the slot reserved while truncation runs. Handles are global,
+         * so another process must not be able to guess/use this slot before
+         * vfs_open() returns it to its caller.
          */
         char truncate_path[FS_PATH_MAX];
         int truncated =
@@ -169,13 +191,15 @@ int vfs_open(
                           sizeof(truncate_path)) &&
             filesystem_write_file(truncate_path, "") >= 0;
 
+        lock_flags = spinlock_lock_irqsave(&open_files_lock);
         if (!truncated)
-        {
-            lock_flags = spinlock_lock_irqsave(&open_files_lock);
             vfs_clear_slot_locked((unsigned int)slot);
-            spinlock_unlock_irqrestore(&open_files_lock, lock_flags);
+        else if (open_files[slot].used &&
+                 open_files[slot].node_id == (uint32_t)node_id)
+            open_file_io_active[slot] = 0U;
+        spinlock_unlock_irqrestore(&open_files_lock, lock_flags);
+        if (!truncated)
             return -1;
-        }
     }
 
     return slot;
@@ -191,21 +215,25 @@ int vfs_read(
 
     if (!initialized || handle < 0 ||
         handle >= (int)VFS_MAX_OPEN_FILES || !buffer ||
-        !vfs_snapshot_handle(handle, VFS_OPEN_READ, &file))
+        !vfs_begin_io(handle, VFS_OPEN_READ, &file))
         return -1;
 
     const fs_node_t* node = filesystem_get_node(file.node_id);
     if (!node || node->type != FS_NODE_FILE)
+    {
+        vfs_finish_io(handle, file.node_id, 0);
         return -1;
+    }
     if (length == 0U || file.position >= node->size)
+    {
+        vfs_finish_io(handle, file.node_id, 0);
         return 0;
+    }
 
     int result = filesystem_read_range(node->id, file.position,
                                        buffer, length);
-    if (result < 0)
-        return -1;
-    vfs_advance_position(handle, file.node_id, (uint32_t)result);
-    return result;
+    vfs_finish_io(handle, file.node_id, result);
+    return result < 0 ? -1 : result;
 }
 
 
@@ -289,27 +317,34 @@ int vfs_write(
 
     if (!initialized || handle < 0 ||
         handle >= (int)VFS_MAX_OPEN_FILES || !data ||
-        !vfs_snapshot_handle(handle, VFS_OPEN_WRITE, &file))
+        !vfs_begin_io(handle, VFS_OPEN_WRITE, &file))
         return -1;
     if (length == 0U)
+    {
+        vfs_finish_io(handle, file.node_id, 0);
         return 0;
+    }
 
     const fs_node_t* node = filesystem_get_node(file.node_id);
     if (!node || node->type != FS_NODE_FILE ||
         file.position > node->size ||
         length > UINT32_MAX - file.position)
+    {
+        vfs_finish_io(handle, file.node_id, 0);
         return -1;
+    }
 
     char path[FS_PATH_MAX];
     if (!vfs_node_path(node->id, path, sizeof(path)))
+    {
+        vfs_finish_io(handle, file.node_id, 0);
         return -1;
+    }
 
     int result = filesystem_write_file_range(path, file.position,
                                               data, length);
-    if (result < 0)
-        return -1;
-    vfs_advance_position(handle, file.node_id, (uint32_t)result);
-    return result;
+    vfs_finish_io(handle, file.node_id, result);
+    return result < 0 ? -1 : result;
 }
 
 int vfs_close(int handle)
@@ -321,11 +356,13 @@ int vfs_close(int handle)
 
     /* Check-and-clear is one critical section so a double close is detected. */
     uint64_t lock_flags = spinlock_lock_irqsave(&open_files_lock);
-    int was_open = open_files[handle].used;
+    int was_open = open_files[handle].used &&
+                   open_file_io_active[handle] == 0U;
     if (was_open)
         vfs_clear_slot_locked((unsigned int)handle);
     spinlock_unlock_irqrestore(&open_files_lock, lock_flags);
 
+    /* A close racing an in-flight read/write fails without freeing its slot. */
     return was_open ? 0 : -1;
 }
 

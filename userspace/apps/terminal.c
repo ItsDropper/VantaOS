@@ -461,6 +461,7 @@ static void command_help(void)
     write_text("  rm <file>            Remove a file (directories are refused)\n");
     write_text("  cp <src> <dst>       Copy a file without overwriting the destination\n");
     write_text("  mv <src> <dst>       Rename/move a file or directory without overwriting\n");
+    write_text("  Quote paths with spaces using single/double quotes; backslash escapes the next byte\n");
     write_text("  echo <text>          Print text\n");
     write_text("  exec <elf> [args...] Run a user ELF and wait for it\n");
     write_text("  curl <URL>           Fetch an HTTP URL and print its body\n");

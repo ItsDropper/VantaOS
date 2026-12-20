@@ -30,7 +30,7 @@ The device name is persisted to `/SYSTEM/SETUP.CFG` and shown in the Settings Ab
 - Initial milestone is UEFI/GPT only. Unsupported legacy BIOS targets must be clearly rejected rather than receiving incomplete boot files.
 - Recovery and Setup remain separate boot modes. Neither is entered during ordinary startup.
 - Use the existing UEFI loader and its EFI/VANTA/KERNEL.ELF contract. Do not invent a replacement bootloader. Verify the actual loader and kernel entry before deployment changes.
-- The kernel currently exposes block-device write/flush APIs, partition discovery, and bounded FAT32 file writes, but does not yet have a verified GPT writer or FAT32 formatter. Until those exist and pass read-back/reboot tests, setup must not expose a destructive Install action.
+- UEFI live/test media remain read-only by default. A completed installation writes the exact `VANTAOS_INSTALLED_SYSTEM=1` marker to `EFI/VANTA/WRITABLE.CFG` on the target ESP; the loader grants writable storage policy only when that marker is readable and byte-for-byte valid. Missing or invalid markers must remain read-only. This marker is an explicit mode selector, not a security signature.
 
 ## Implementation gates
 

@@ -260,6 +260,7 @@ jobs:
                   "VANTAOS_SETUP_FILES_OK",
                   "VANTAOS_SETUP_COMPLETE",
                   "VANTAOS_SETUP_DESKTOP_DEFAULTS_OK",
+                  "VANTAOS_SETUP_STORAGE_POLICY_WRITABLE_OK",
               ):
                   wait_marker(marker)
               wait_marker("VANTAOS_SETUP_FINISH_ACTION_PROMPT")
@@ -297,6 +298,8 @@ jobs:
           # on the separate Basic Data volume before attempting the installed boot.
           mcopy -i install-target.img@@1048576 ::/EFI/BOOT/BOOTX64.EFI /tmp/installed-bootx64.efi
           test -s /tmp/installed-bootx64.efi
+          mcopy -i install-target.img@@1048576 ::/EFI/VANTA/WRITABLE.CFG /tmp/installed-writable.cfg
+          grep -qx 'VANTAOS_INSTALLED_SYSTEM=1' /tmp/installed-writable.cfg
           mcopy -i install-target.img@@269484032 ::/SYSTEM/SETUP.CFG /tmp/installed-setup.cfg
           grep -q '^version=2$' /tmp/installed-setup.cfg
           grep -q '^language=fi$' /tmp/installed-setup.cfg
@@ -372,6 +375,7 @@ jobs:
             VANTAOS_UEFI_ELF_LOADED \
             VANTAOS_UEFI_EXIT_BOOT_SERVICES_OK \
             VANTAOS_UEFI_KERNEL_HANDOFF \
+            VANTAOS_UEFI_STORAGE_POLICY_WRITABLE \
             VANTAOS_BOOT_OK; do
             if ! grep -q "$marker" "$log"; then
               echo "Missing installed-boot marker $marker"

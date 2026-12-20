@@ -148,14 +148,46 @@ static int vmt_check(const vmt_expect_t* e, const process_exit_record_t* r)
 
 static void vmt_report(const char* name, int ok)
 {
-    if (ok)
+    if (!ok)
     {
-        serial_write("VANTAOS_VM_");
-        serial_write(name);
-        serial_write("_OK\n");
-    }
-    else
         vmt_all_ok = 0;
+        return;
+    }
+
+    /*
+     * Keep each success marker in one serial_write() transaction. The
+     * per-call serial lock protects a complete string, but separate prefix,
+     * name, and suffix writes can be interleaved by another CPU. That makes
+     * otherwise successful SMP self-tests appear to fail in log consumers.
+     */
+    static const char prefix[] = "VANTAOS_VM_";
+    static const char suffix[] = "_OK\n";
+    char marker[64];
+    size_t name_length = 0U;
+    while (name && name[name_length])
+    {
+        if (name_length >= sizeof(marker) - sizeof(prefix) - sizeof(suffix))
+        {
+            vmt_all_ok = 0;
+            return;
+        }
+        name_length++;
+    }
+    if (!name)
+    {
+        vmt_all_ok = 0;
+        return;
+    }
+
+    size_t position = 0U;
+    for (size_t i = 0U; i < sizeof(prefix) - 1U; i++)
+        marker[position++] = prefix[i];
+    for (size_t i = 0U; i < name_length; i++)
+        marker[position++] = name[i];
+    for (size_t i = 0U; i < sizeof(suffix) - 1U; i++)
+        marker[position++] = suffix[i];
+    marker[position] = '\0';
+    serial_write(marker);
 }
 
 static void vmt_patch32(uint8_t* image, uint32_t offset, uint32_t value)

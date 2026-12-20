@@ -465,8 +465,8 @@ int main(void)
      * terminate with an error on a cyclic directory chain.
      */
     assert(fat32_create_file("/CORRUPT.BIN") == 0);
-    char corrupt_payload[1024];
-    char corrupt_readback[1200];
+    char corrupt_payload[1536];
+    char corrupt_readback[1800];
     memset(corrupt_payload, 'C', sizeof(corrupt_payload));
     assert(fat32_write_file("/CORRUPT.BIN", corrupt_payload,
                             (uint32_t)sizeof(corrupt_payload)) == 0);
@@ -476,12 +476,32 @@ int main(void)
         fat_entry(TEST_FAT1_LBA, corrupt_file.first_cluster);
     assert(corrupt_file_next >= 2U &&
            corrupt_file_next <= 0x0FFFFFFFU);
+    const uint32_t corrupt_file_second_next =
+        fat_entry(TEST_FAT1_LBA, corrupt_file_next);
+    assert(corrupt_file_second_next >= 2U &&
+           corrupt_file_second_next <= 0x0FFFFFFFU);
     set_fat_entry(corrupt_file.first_cluster, 0x0FFFFFF7U);
     assert(fat32_read_file(corrupt_file.first_cluster, corrupt_file.size,
                            corrupt_readback, sizeof(corrupt_readback)) == -1);
     assert(fat32_read_file_range(corrupt_file.first_cluster, corrupt_file.size,
                                  512U, corrupt_readback, 32U) == -1);
     set_fat_entry(corrupt_file.first_cluster, corrupt_file_next);
+
+    /* A self-loop previously made range reads repeat the first cluster. */
+    set_fat_entry(corrupt_file.first_cluster, corrupt_file.first_cluster);
+    assert(fat32_read_file(corrupt_file.first_cluster, corrupt_file.size,
+                           corrupt_readback, sizeof(corrupt_readback)) == -1);
+    assert(fat32_read_file_range(corrupt_file.first_cluster,
+                                 corrupt_file.size, 512U,
+                                 corrupt_readback, 32U) == -1);
+    set_fat_entry(corrupt_file.first_cluster, corrupt_file_next);
+
+    /* A longer cycle must also fail once the traversal reaches its loop. */
+    set_fat_entry(corrupt_file_next, corrupt_file.first_cluster);
+    assert(fat32_read_file(corrupt_file.first_cluster, corrupt_file.size,
+                           corrupt_readback, sizeof(corrupt_readback)) == -1);
+    set_fat_entry(corrupt_file_next, corrupt_file_second_next);
+
     assert(fat32_read_file(corrupt_file.first_cluster, corrupt_file.size,
                            corrupt_readback, sizeof(corrupt_readback)) ==
            (int)sizeof(corrupt_payload));

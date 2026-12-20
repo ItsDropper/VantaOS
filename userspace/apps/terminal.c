@@ -979,7 +979,7 @@ static void execute_line(char* command)
         if (vanta_shell_parse_path_argument(command + 3, &path))
             command_change_directory(path);
         else
-            write_text("cd: usage: cd <directory> (quote paths containing spaces)\\n");
+            write_text("cd: usage: cd <directory> (quote paths containing spaces)\n");
     }
     else if (string_equals(command, "ls"))
         command_list(current_directory);
@@ -989,7 +989,7 @@ static void execute_line(char* command)
         if (vanta_shell_parse_path_argument(command + 3, &path))
             command_list(path);
         else
-            write_text("ls: usage: ls [path] (quote paths containing spaces)\\n");
+            write_text("ls: usage: ls [path] (quote paths containing spaces)\n");
     }
     else if (starts_with(command, "cat "))
     {
@@ -997,7 +997,7 @@ static void execute_line(char* command)
         if (vanta_shell_parse_path_argument(command + 4, &path))
             command_cat(path);
         else
-            write_text("cat: usage: cat <path> (quote paths containing spaces)\\n");
+            write_text("cat: usage: cat <path> (quote paths containing spaces)\n");
     }
     else if (starts_with(command, "mkdir "))
     {
@@ -1005,7 +1005,7 @@ static void execute_line(char* command)
         if (vanta_shell_parse_path_argument(command + 6, &path))
             command_make_directory(path);
         else
-            write_text("mkdir: usage: mkdir <path> (quote paths containing spaces)\\n");
+            write_text("mkdir: usage: mkdir <path> (quote paths containing spaces)\n");
     }
     else if (starts_with(command, "touch "))
     {
@@ -1013,7 +1013,7 @@ static void execute_line(char* command)
         if (vanta_shell_parse_path_argument(command + 6, &path))
             command_touch(path);
         else
-            write_text("touch: usage: touch <path> (quote paths containing spaces)\\n");
+            write_text("touch: usage: touch <path> (quote paths containing spaces)\n");
     }
     else if (starts_with(command, "rm "))
     {
@@ -1021,7 +1021,7 @@ static void execute_line(char* command)
         if (vanta_shell_parse_path_argument(command + 3, &path))
             command_remove_file(path);
         else
-            write_text("rm: usage: rm <file> (quote paths containing spaces)\\n");
+            write_text("rm: usage: rm <file> (quote paths containing spaces)\n");
     }
     else if (starts_with(command, "cp "))
         command_copy_file(command + 3);

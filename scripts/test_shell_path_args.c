@@ -63,29 +63,29 @@ int main(void)
 {
     expect_one("notes.txt", "notes.txt");
     expect_one("  notes.txt  ", "notes.txt");
-    expect_one("	"my notes.txt"	", "my notes.txt");
+    expect_one("\t\"my notes.txt\"\t", "my notes.txt");
     expect_one("'Finnish ä and spaces.txt'", "Finnish ä and spaces.txt");
     expect_one("my\\ notes.txt", "my notes.txt");
-    expect_one(""a\\"b.txt"", "a"b.txt");
+    expect_one("\"a\\\"b.txt\"", "a\"b.txt");
     expect_one("'literal \\ slash'", "literal  slash");
 
     reject_one("");
     reject_one("   ");
-    reject_one("""");
+    reject_one("\"\"");
     reject_one("'unterminated");
     reject_one("dangling\\");
     reject_one("one.txt two.txt");
-    reject_one(""quoted"suffix");
+    reject_one("\"quoted\"suffix");
 
     expect_two("source.txt destination.txt", "source.txt", "destination.txt");
-    expect_two(""source file.txt" 'destination file.txt'",
+    expect_two("\"source file.txt\" 'destination file.txt'",
                "source file.txt", "destination file.txt");
     expect_two("dir\\ with\\ spaces/file.txt out\\ file.txt",
                "dir with spaces/file.txt", "out file.txt");
     reject_two("source.txt");
     reject_two("source.txt destination.txt extra.txt");
-    reject_two(""unterminated destination.txt");
-    reject_two("source.txt """);
+    reject_two("\"unterminated destination.txt");
+    reject_two("source.txt \"\"");
 
     puts("Shell path argument tests passed");
     return 0;

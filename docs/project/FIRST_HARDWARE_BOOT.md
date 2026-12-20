@@ -22,7 +22,7 @@ CI validates the raw GPT/FAT32 image, its EFI System Partition, and the exact lo
 
 ## Storage safety contract
 
-The UEFI loader defaults to `VANTA_BOOT_FLAG_STORAGE_READ_ONLY`: a boot volume without the exact `\\EFI\\VANTA\\WRITABLE.CFG` marker remains read-only, and the common block-device registration path applies `BLOCK_DEVICE_READ_ONLY` to every whole disk. Partition devices inherit the flag, and the common write API rejects writes before reaching a storage driver. Reads and inventory remain available.
+The UEFI loader defaults to `VANTA_BOOT_FLAG_STORAGE_READ_ONLY`: a boot volume without the exact `\EFI\VANTA\WRITABLE.CFG` marker remains read-only, and the common block-device registration path applies `BLOCK_DEVICE_READ_ONLY` to every whole disk. Partition devices inherit the flag, and the common write API rejects writes before reaching a storage driver. Reads and inventory remain available.
 
 The installer writes `VANTAOS_INSTALLED_SYSTEM=1` to that marker on the target EFI System Partition only after the installed payload and settings have been deployed successfully. The loader accepts only that exact file content; missing, malformed, or unreadable markers retain the read-only policy. This is an explicit install/live-media mode switch, not a cryptographic trust mechanism. The first hardware-test image contains no marker and therefore remains read-only. This protects disks exposed through VantaOS's block-device layer and is not a substitute for backups.
 

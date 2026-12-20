@@ -1484,6 +1484,74 @@ int fat32_delete_path(const char* path)
     return 0;
 }
 
+static int fat32_directory_parent(uint32_t directory,
+                                  uint32_t* parent_out)
+{
+    static const uint8_t parent_alias[11] =
+        { '.', '.', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ' };
+    fat32_slot_t parent_entry;
+    if (!parent_out || directory < 2U ||
+        directory > cluster_count + 1U ||
+        !fat32_find_entry(directory, parent_alias, &parent_entry) ||
+        !parent_entry.found ||
+        (parent_entry.attributes & 0x10U) == 0U)
+        return 0;
+
+    uint32_t parent = parent_entry.first_cluster;
+    if (parent == 0U)
+        parent = root_cluster;
+    if (parent < 2U || parent > cluster_count + 1U)
+        return 0;
+    *parent_out = parent;
+    return 1;
+}
+
+/*
+ * Follow on-disk ".." entries when checking ancestry. Malformed or cyclic
+ * parent chains are rejected rather than risking a directory graph cycle.
+ */
+static int fat32_move_would_create_cycle(uint32_t source_directory,
+                                         uint32_t destination_parent)
+{
+    uint32_t current = destination_parent;
+    for (uint32_t steps = 0U; steps < cluster_count; ++steps)
+    {
+        if (current == source_directory)
+            return 1;
+        if (current == root_cluster)
+            return 0;
+
+        uint32_t parent = 0U;
+        if (!fat32_directory_parent(current, &parent) || parent == current)
+            return 1;
+        current = parent;
+    }
+    return 1;
+}
+
+static int fat32_update_directory_parent(uint32_t directory,
+                                         uint32_t new_parent)
+{
+    static const uint8_t parent_alias[11] =
+        { '.', '.', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ' };
+    fat32_slot_t parent_entry;
+    if (directory < 2U || directory > cluster_count + 1U ||
+        new_parent < 2U || new_parent > cluster_count + 1U ||
+        !fat32_find_entry(directory, parent_alias, &parent_entry) ||
+        !parent_entry.found ||
+        (parent_entry.attributes & 0x10U) == 0U)
+        return 0;
+
+    if (!read_sector(parent_entry.entry_lba, sector_buffer))
+        return 0;
+    uint8_t* entry = &sector_buffer[parent_entry.entry_offset];
+    entry[20] = (uint8_t)(new_parent >> 16);
+    entry[21] = (uint8_t)(new_parent >> 24);
+    entry[26] = (uint8_t)new_parent;
+    entry[27] = (uint8_t)(new_parent >> 8);
+    return fat32_write_sector(parent_entry.entry_lba, sector_buffer);
+}
+
 int fat32_rename_path(const char* old_path, const char* new_path)
 {
     uint32_t old_parent, new_parent;
@@ -1506,11 +1574,6 @@ int fat32_rename_path(const char* old_path, const char* new_path)
         FAT32_RENAME_DIAG("VANTAOS_FAT32_RENAME_STAGE_3");
         return -1;
     }
-    if (old_parent != new_parent)
-    {
-        FAT32_RENAME_DIAG("VANTAOS_FAT32_RENAME_STAGE_4");
-        return -1;
-    }
     if (!fat32_find_entry(old_parent, old_leaf, &source) || !source.found)
     {
         FAT32_RENAME_DIAG("VANTAOS_FAT32_RENAME_STAGE_5");
@@ -1526,6 +1589,17 @@ int fat32_rename_path(const char* old_path, const char* new_path)
         FAT32_RENAME_DIAG("VANTAOS_FAT32_RENAME_STAGE_7");
         return -1;
     }
+    int moving_directory = (source.attributes & 0x10U) != 0U;
+    if (moving_directory &&
+        (source.first_cluster < 2U ||
+         source.first_cluster > cluster_count + 1U ||
+         (old_parent != new_parent &&
+          fat32_move_would_create_cycle(source.first_cluster, new_parent))))
+    {
+        FAT32_RENAME_DIAG("VANTAOS_FAT32_RENAME_MOVE_CYCLE_OR_BAD_DIRECTORY");
+        return -1;
+    }
+
     if (!fat32_write_named_entry(new_parent, new_name, new_leaf,
                                  source.attributes, source.first_cluster,
                                  source.size))
@@ -1533,6 +1607,18 @@ int fat32_rename_path(const char* old_path, const char* new_path)
         FAT32_RENAME_DIAG("VANTAOS_FAT32_RENAME_STAGE_8");
         return -1;
     }
+    /*
+     * Publish the destination first. For directories, update ".." before
+     * unlinking the old name. An ambiguous write therefore leaves the object
+     * reachable by at least one name instead of freeing or orphaning it.
+     */
+    if (moving_directory && old_parent != new_parent &&
+        !fat32_update_directory_parent(source.first_cluster, new_parent))
+    {
+        FAT32_RENAME_DIAG("VANTAOS_FAT32_RENAME_MOVE_PARENT_UPDATE_FAIL");
+        return -1;
+    }
+
     if (!fat32_mark_entry_deleted(old_parent, &source))
     {
         FAT32_RENAME_DIAG("VANTAOS_FAT32_RENAME_STAGE_9");

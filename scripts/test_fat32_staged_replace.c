@@ -177,7 +177,12 @@ static fat32_dirent_t find_named_entry(uint32_t directory,
     for (int i = 0; i < count; ++i)
         if (strcmp(entries[i].name, expected_name) == 0)
             return entries[i];
-    fprintf(stderr, "Unicode FAT32 name was not found: %s\n", expected_name);
+    fprintf(stderr, "FAT32 name missing: %s in cluster %u (entries=%d)\n",
+            expected_name, directory, count);
+    for (int i = 0; i < count; ++i)
+        fprintf(stderr, "  entry[%d]=%s dir=%u cluster=%u size=%u\n",
+                i, entries[i].name, entries[i].directory,
+                entries[i].first_cluster, entries[i].size);
     abort();
 }
 

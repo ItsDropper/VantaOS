@@ -156,7 +156,30 @@ The strict FAT32 LFN host regression validates canonical UTF-8 decoding into UTF
 
 The host-only `scripts/test_fat32_staged_replace.c` test mounts a disposable in-memory FAT32 volume through a fault-injected block-device stub. It verifies that a data-write failure before the directory-entry commit preserves the previous file contents, that a failed directory-sector flush retains both potentially reachable chains, and that a later successful replacement reclaims the now-obsolete chain. This validates the staged software ordering and conservative error handling. It does not simulate power loss between arbitrary sector writes, provide a journal, or prove crash-atomic FAT mirror updates.
 
-## FAT32 cross-directory moves
+## FAT32 corrupt-chain regressions
+
+The in-memory disk fixture corrupts both FAT mirrors to verify that file reads and range reads return errors for invalid next-cluster markers. It also constructs a directory with no end marker and a self-referential FAT chain, verifies enumeration terminates with an error rather than looping forever, restores the fixture, and confirms the empty directory remains removable. These tests exercise malformed media without touching a host disk.
+
+
+The in-memory FAT32 device regression moves regular files and directory subtrees between directories, verifies file contents before and after remount, and checks that a moved directory's on-disk \`..\` entry follows its new parent. It rejects occupied destinations and attempts to move a directory into itself or a descendant. The implementation publishes the destination before updating directory ancestry and unlinking the old name; ambiguous failures may leave duplicate names, but do not deliberately free or orphan the moved object's cluster chain. This remains non-journaled and is not a power-loss atomic transaction.
+
+## VFS open-file operation lifetime
+
+The host-only `scripts/test_vfs_handles.c` test blocks backend reads and writes with a condition-variable gate while another thread attempts I/O, close, and slot allocation on the same global handle. The active operation must retain the slot, competing I/O and close must fail without advancing or freeing it, and the next sequential operation must observe the exact updated offset. Reopening after a completed close must start at offset zero. The test also retains the existing four-thread open/close stress and slot-exhaustion checks. VFS uses a non-blocking per-handle reservation: callers retry a same-handle operation or close that returns `-1`; no spinlock is held across filesystem I/O.
+
+## What is not yet covered
+
+- Exhaustive process-state combinations, sustained preemption stress, race conditions, or long-duration stability.
+- Invalid syscall-pointer fuzzing, fault containment for arbitrary user programs, and adversarial process-to-process isolation tests beyond the deterministic two-address-space regression.
+- Exhaustive malformed ELF program-header combinations, overlapping-segment cases, integer-boundary fuzzing, and injected allocator-failure coverage.
+- Physical-memory-map malformed-entry/overflow fuzzing, allocator fragmentation, allocation-failure recovery, and long-duration memory-pressure tests.
+- Exhaustive filesystem corruption and power-loss recovery; the CI persistence marker covers only the tested disposable-image round trip.
+- Pixel-level desktop correctness, end-to-end scripted mouse/keyboard interaction with the ring-3 apps, display modes, and full visual regression tests.
+- Real-device compatibility, USB/HID edge cases, NICs, Wi-Fi, audio, GPU acceleration, sleep/resume, and firmware variations.
+- Security auditing, fuzzing, sanitizers suitable for this freestanding target, and formal verification.
+
+The next useful test increments are end-to-end interaction tests for ring-3 apps and copy/move/archive round-trips, malformed ELF and user-fault containment tests, allocation-failure recovery, repeated scheduler stress, and focused page-table/memory-manager invariants. Tests should be added alongside each new subsystem instead of relying on a single boot marker.
+
 
 The in-memory FAT32 device regression moves regular files and directory subtrees between directories, verifies file contents before and after remount, and checks that a moved directory's on-disk \`..\` entry follows its new parent. It rejects occupied destinations and attempts to move a directory into itself or a descendant. The implementation publishes the destination before updating directory ancestry and unlinking the old name; ambiguous failures may leave duplicate names, but do not deliberately free or orphan the moved object's cluster chain. This remains non-journaled and is not a power-loss atomic transaction.
 

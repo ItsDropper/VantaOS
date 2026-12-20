@@ -1161,7 +1161,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *system_tab
             efi_root, L"\\EFI\\VANTA\\WRITABLE.CFG",
             installed_marker, (UINTN)(sizeof(installed_marker) - 1U));
     if (!EFI_ERROR(status))
-        serial_write("VANTAOS_SETUP_STORAGE_POLICY_WRITABLE_OK\\n");
+        serial_write("VANTAOS_SETUP_STORAGE_POLICY_WRITABLE_OK\n");
 
     if (!EFI_ERROR(status))
         serial_write("VANTAOS_SETUP_DESKTOP_DEFAULTS_OK\n");

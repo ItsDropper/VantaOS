@@ -465,8 +465,8 @@ int main(void)
      * terminate with an error on a cyclic directory chain.
      */
     assert(fat32_create_file("/CORRUPT.BIN") == 0);
-    char corrupt_payload[1536];
-    char corrupt_readback[1800];
+    char corrupt_payload[2048];
+    char corrupt_readback[2300];
     memset(corrupt_payload, 'C', sizeof(corrupt_payload));
     assert(fat32_write_file("/CORRUPT.BIN", corrupt_payload,
                             (uint32_t)sizeof(corrupt_payload)) == 0);

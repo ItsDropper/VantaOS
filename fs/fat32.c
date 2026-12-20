@@ -196,6 +196,49 @@ static uint32_t next_cluster(uint32_t cluster)
     return next;
 }
 
+/*
+ * Constant-space cycle detection for a file-chain traversal (Brent's
+ * algorithm). A size-bounded read must not silently return repeated cluster
+ * contents when a corrupt FAT chain loops before the requested bytes end.
+ */
+typedef struct
+{
+    uint32_t current;
+    uint32_t checkpoint;
+    uint32_t power;
+    uint32_t span;
+} fat32_read_chain_t;
+
+static void fat32_read_chain_init(fat32_read_chain_t* chain,
+                                  uint32_t first_cluster)
+{
+    chain->current = first_cluster;
+    chain->checkpoint = first_cluster;
+    chain->power = 1U;
+    chain->span = 0U;
+}
+
+static int fat32_read_chain_advance(fat32_read_chain_t* chain)
+{
+    uint32_t next = next_cluster(chain->current);
+    if (next == FAT32_MAX_CLUSTER || next == FAT32_BAD_CLUSTER)
+        return 0;
+
+    chain->current = next;
+    chain->span++;
+    if (chain->current == chain->checkpoint)
+        return 0;
+
+    if (chain->span == chain->power)
+    {
+        chain->checkpoint = chain->current;
+        chain->power = chain->power <= UINT32_MAX / 2U ?
+            chain->power * 2U : UINT32_MAX;
+        chain->span = 0U;
+    }
+    return 1;
+}
+
 static void short_name(
     const uint8_t* entry,
     char* name
@@ -671,14 +714,15 @@ int fat32_read_file(
 
     uint32_t remaining = size;
     unsigned int written = 0;
-    uint32_t cluster = first_cluster;
+    fat32_read_chain_t chain;
+    fat32_read_chain_init(&chain, first_cluster);
 
     for (uint32_t steps = 0;
          remaining && steps < cluster_count &&
-         cluster >= 2 && cluster <= cluster_count + 1U;
+         chain.current >= 2U && chain.current <= cluster_count + 1U;
          steps++)
     {
-        uint32_t base = cluster_lba(cluster);
+        uint32_t base = cluster_lba(chain.current);
         if (base == FAT32_INVALID_LBA)
             return -1;
 
@@ -701,9 +745,7 @@ int fat32_read_file(
         if (!remaining)
             break;
 
-        cluster = next_cluster(cluster);
-        if (remaining &&
-            (cluster == FAT32_MAX_CLUSTER || cluster == FAT32_BAD_CLUSTER))
+        if (remaining && !fat32_read_chain_advance(&chain))
             return -1;
     }
 
@@ -732,20 +774,21 @@ int fat32_read_file_range(uint32_t first_cluster, uint32_t size,
 
     uint64_t cluster_bytes = (uint64_t)sectors_per_cluster * 512U;
     uint32_t target_index = (uint32_t)((uint64_t)offset / cluster_bytes);
-    uint32_t cluster = first_cluster;
+    fat32_read_chain_t chain;
+    fat32_read_chain_init(&chain, first_cluster);
     for (uint32_t index = 0; index < target_index; index++)
     {
-        cluster = next_cluster(cluster);
-        if (cluster == FAT32_MAX_CLUSTER || cluster == FAT32_BAD_CLUSTER)
+        if (!fat32_read_chain_advance(&chain))
             return -1;
     }
 
     uint32_t copied = 0U;
     uint32_t in_cluster = (uint32_t)((uint64_t)offset % cluster_bytes);
     uint32_t steps = target_index;
-    while (copied < length && steps < cluster_count)
+    while (copied < length && steps < cluster_count &&
+           chain.current >= 2U && chain.current <= cluster_count + 1U)
     {
-        uint32_t base = cluster_lba(cluster);
+        uint32_t base = cluster_lba(chain.current);
         if (base == FAT32_INVALID_LBA)
             return -1;
 
@@ -767,8 +810,7 @@ int fat32_read_file_range(uint32_t first_cluster, uint32_t size,
 
         if (copied == length)
             break;
-        cluster = next_cluster(cluster);
-        if (cluster == FAT32_MAX_CLUSTER || cluster == FAT32_BAD_CLUSTER)
+        if (!fat32_read_chain_advance(&chain))
             return -1;
         in_cluster = 0U;
         steps++;

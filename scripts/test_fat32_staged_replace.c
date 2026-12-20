@@ -482,6 +482,22 @@ int main(void)
     assert(fat32_read_file_range(corrupt_file.first_cluster, corrupt_file.size,
                                  512U, corrupt_readback, 32U) == -1);
     set_fat_entry(corrupt_file.first_cluster, corrupt_file_next);
+
+    /* A self-loop previously made range reads repeat the first cluster. */
+    set_fat_entry(corrupt_file.first_cluster, corrupt_file.first_cluster);
+    assert(fat32_read_file(corrupt_file.first_cluster, corrupt_file.size,
+                           corrupt_readback, sizeof(corrupt_readback)) == -1);
+    assert(fat32_read_file_range(corrupt_file.first_cluster,
+                                 corrupt_file.size, 512U,
+                                 corrupt_readback, 32U) == -1);
+    set_fat_entry(corrupt_file.first_cluster, corrupt_file_next);
+
+    /* A longer cycle must also fail once the traversal reaches its loop. */
+    set_fat_entry(corrupt_file_next, corrupt_file.first_cluster);
+    assert(fat32_read_file(corrupt_file.first_cluster, corrupt_file.size,
+                           corrupt_readback, sizeof(corrupt_readback)) == -1);
+    set_fat_entry(corrupt_file_next, 0x0FFFFFFFU);
+
     assert(fat32_read_file(corrupt_file.first_cluster, corrupt_file.size,
                            corrupt_readback, sizeof(corrupt_readback)) ==
            (int)sizeof(corrupt_payload));

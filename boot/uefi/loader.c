@@ -12,6 +12,7 @@
 #include <stddef.h>
 
 #include "vanta_boot_info.h"
+#include "vanta_uefi_options.h"
 #include "graphics_framebuffer.h"
 
 #define UEFI_KERNEL_PATH L"\\EFI\\VANTA\\KERNEL.ELF"
@@ -277,7 +278,8 @@ static EFI_STATUS open_kernel_file(
     EFI_FILE_PROTOCOL** out_file,
     UINT8** out_contents,
     UINTN* out_size,
-    int* out_allow_storage_writes
+    int* out_allow_storage_writes,
+    int* out_recovery_requested
 )
 {
     EFI_STATUS status;
@@ -295,6 +297,13 @@ static EFI_STATUS open_kernel_file(
     );
     if (EFI_ERROR(status) || !loaded_image)
         return EFI_LOAD_ERROR;
+
+    if (!out_recovery_requested)
+        return EFI_INVALID_PARAMETER;
+    *out_recovery_requested = vanta_uefi_recovery_requested(
+        (const uint16_t*)loaded_image->LoadOptions,
+        (uint32_t)loaded_image->LoadOptionsSize
+    );
 
     status = uefi_call_wrapper(
         BS->HandleProtocol, 3, loaded_image->DeviceHandle,
@@ -958,9 +967,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE* system_tab
     UINT8* kernel_file = NULL;
     UINTN kernel_file_size = 0;
     int allow_storage_writes = 0;
+    int recovery_requested = 0;
     status = open_kernel_file(
         image_handle, &unused_file, &kernel_file, &kernel_file_size,
-        &allow_storage_writes
+        &allow_storage_writes, &recovery_requested
     );
     if (EFI_ERROR(status))
     {
@@ -997,6 +1007,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE* system_tab
     else {
         boot_info->flags |= VANTA_BOOT_FLAG_STORAGE_READ_ONLY;
         serial_write("VANTAOS_UEFI_STORAGE_POLICY_READ_ONLY\n");
+    }
+    if (recovery_requested) {
+        boot_info->flags |= VANTA_BOOT_FLAG_RECOVERY_REQUESTED;
+        serial_write("VANTAOS_UEFI_RECOVERY_REQUESTED\n");
     }
 
     UINT64 framebuffer_size = 0;

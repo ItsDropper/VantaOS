@@ -352,8 +352,6 @@ int main(void)
      */
     assert(fat32_create_directory("/MOVE_FROM") == 0);
     assert(fat32_create_directory("/MOVE_TO") == 0);
-    const uint32_t move_from = find_named_directory(fat32_root_cluster(),
-                                                     "MOVE_FROM");
     const uint32_t move_to = find_named_directory(fat32_root_cluster(),
                                                    "MOVE_TO");
 
@@ -388,6 +386,9 @@ int main(void)
     const uint32_t moved_child = find_named_directory(moved_parent, "child");
     assert(fat32_rename_path("/MOVE_TO/parent-moved",
                              "/MOVE_TO/parent-moved/child/again") == -1);
+    /* The moved directory's ".." must now point to MOVE_TO, not MOVE_FROM. */
+    assert(fat32_rename_path("/MOVE_TO",
+                             "/MOVE_TO/parent-moved/child/loop") == -1);
     assert(fat32_create_file("/MOVE_TO/parent-moved/child/after-move.txt") == 0);
     expect_named_contents(moved_child, "nested.txt", nested_move_payload,
                           (uint32_t)(sizeof(nested_move_payload) - 1U));
@@ -415,7 +416,6 @@ int main(void)
     assert(fat32_delete_path("/MOVE_TO/payload-renamed.txt") == 0);
     assert(fat32_delete_path("/MOVE_FROM") == 0);
     assert(fat32_delete_path("/MOVE_TO") == 0);
-    (void)move_from;
 
     /* UTF-8 bytes must not be mistaken for UTF-16 LFN code units. */
     const char* compact_unicode_path = "/漢字漢字漢字漢字.txt";

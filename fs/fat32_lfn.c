@@ -143,7 +143,7 @@ int fat32_lfn_decode(const fat32_lfn_state_t* state, char* name)
 
         unsigned int next = lfn_emit_utf8(cp, name, pos);
         if (next == pos)
-            break;
+            return 0;
         pos = next;
     }
     name[pos] = 0;
@@ -157,3 +157,130 @@ int fat32_lfn_is_complete(const fat32_lfn_state_t* state)
         return 0;
     return state->seen == ((1U << state->total) - 1U);
 }
+
+
+static int lfn_utf8_is_continuation(uint8_t value)
+{
+    return (value & 0xC0U) == 0x80U;
+}
+
+/*
+ * Convert one validated UTF-8 FAT filename component into the UTF-16 code
+ * units stored by VFAT long-name entries. The VFS path ABI uses 256-byte
+ * components, so UTF-8 input is deliberately bounded to 255 bytes even when
+ * its UTF-16 representation would fit in more space.
+ */
+int fat32_lfn_encode_utf8(const char* name,
+                         uint16_t chars[FAT32_LFN_CHARS],
+                         unsigned int* out_length)
+{
+    if (!name || !chars || !out_length)
+        return 0;
+
+    *out_length = 0U;
+    for (unsigned int i = 0U; i < FAT32_LFN_CHARS; ++i)
+        chars[i] = 0xFFFFU;
+
+    const uint8_t* cursor = (const uint8_t*)name;
+    unsigned int utf8_bytes = 0U;
+    unsigned int units = 0U;
+    uint32_t last_codepoint = 0U;
+
+    while (*cursor != 0U)
+    {
+        uint32_t codepoint;
+        unsigned int width;
+        uint8_t first = cursor[0];
+
+        if (first <= 0x7FU)
+        {
+            codepoint = first;
+            width = 1U;
+        }
+        else if (first >= 0xC2U && first <= 0xDFU)
+        {
+            uint8_t second = cursor[1];
+            if (second == 0U || !lfn_utf8_is_continuation(second))
+                return 0;
+            codepoint = ((uint32_t)(first & 0x1FU) << 6) |
+                        (uint32_t)(second & 0x3FU);
+            width = 2U;
+        }
+        else if (first >= 0xE0U && first <= 0xEFU)
+        {
+            uint8_t second = cursor[1];
+            if (second == 0U || cursor[2] == 0U ||
+                !lfn_utf8_is_continuation(second) ||
+                !lfn_utf8_is_continuation(cursor[2]) ||
+                (first == 0xE0U && second < 0xA0U) ||
+                (first == 0xEDU && second >= 0xA0U))
+                return 0;
+            codepoint = ((uint32_t)(first & 0x0FU) << 12) |
+                        ((uint32_t)(second & 0x3FU) << 6) |
+                        (uint32_t)(cursor[2] & 0x3FU);
+            width = 3U;
+        }
+        else if (first >= 0xF0U && first <= 0xF4U)
+        {
+            uint8_t second = cursor[1];
+            if (second == 0U || cursor[2] == 0U || cursor[3] == 0U ||
+                !lfn_utf8_is_continuation(second) ||
+                !lfn_utf8_is_continuation(cursor[2]) ||
+                !lfn_utf8_is_continuation(cursor[3]) ||
+                (first == 0xF0U && second < 0x90U) ||
+                (first == 0xF4U && second > 0x8FU))
+                return 0;
+            codepoint = ((uint32_t)(first & 0x07U) << 18) |
+                        ((uint32_t)(second & 0x3FU) << 12) |
+                        ((uint32_t)(cursor[2] & 0x3FU) << 6) |
+                        (uint32_t)(cursor[3] & 0x3FU);
+            width = 4U;
+        }
+        else
+            return 0;
+
+        /* FAT forbids controls and these nine punctuation characters. */
+        if (codepoint < 0x20U || (codepoint >= 0x7FU && codepoint <= 0x9FU) ||
+            codepoint == (uint32_t)'"' || codepoint == (uint32_t)'*' ||
+            codepoint == (uint32_t)'/' || codepoint == (uint32_t)':' ||
+            codepoint == (uint32_t)'<' || codepoint == (uint32_t)'>' ||
+            codepoint == (uint32_t)'?' || codepoint == (uint32_t)'\\' ||
+            codepoint == (uint32_t)'|' || codepoint == 0xFFFFU)
+            return 0;
+
+        if (utf8_bytes > 255U - width)
+            return 0;
+        utf8_bytes += width;
+
+        if (codepoint <= 0xFFFFU)
+        {
+            if (units >= 255U)
+                return 0;
+            chars[units++] = (uint16_t)codepoint;
+        }
+        else
+        {
+            if (units > 253U)
+                return 0;
+            uint32_t scalar = codepoint - 0x10000U;
+            chars[units++] = (uint16_t)(0xD800U + (scalar >> 10));
+            chars[units++] = (uint16_t)(0xDC00U + (scalar & 0x3FFU));
+        }
+
+        last_codepoint = codepoint;
+        cursor += width;
+    }
+
+    if (units == 0U || last_codepoint == (uint32_t)'.' ||
+        last_codepoint == (uint32_t)' ' ||
+        (units == 1U && chars[0] == (uint16_t)'.') ||
+        (units == 2U && chars[0] == (uint16_t)'.' &&
+         chars[1] == (uint16_t)'.'))
+        return 0;
+
+    if (units < FAT32_LFN_CHARS)
+        chars[units] = 0U;
+    *out_length = units;
+    return 1;
+}
+

@@ -113,6 +113,63 @@ int main(void)
     state.chars[0] = 0xDC00U;
     assert(fat32_lfn_decode(&state, decoded) == 0);
 
+    /* Reject externally-created LFNs that cannot fit the 256-byte path ABI. */
+    fat32_lfn_reset(&state);
+    for (unsigned int i = 0U; i < 86U; ++i)
+        state.chars[i] = 0x4E00U;
+    state.chars[86] = 0U;
+    assert(fat32_lfn_decode(&state, decoded) == 0);
+
+    /* UTF-8 input must round-trip through the on-disk UTF-16 representation. */
+    const char* unicode_name = "Åland_日本_😀.txt";
+    uint16_t encoded[FAT32_LFN_CHARS];
+    unsigned int encoded_length = 0U;
+    assert(fat32_lfn_encode_utf8(unicode_name, encoded, &encoded_length));
+    assert(encoded_length == 15U);
+    fat32_lfn_state_t encoded_state;
+    fat32_lfn_reset(&encoded_state);
+    memcpy(encoded_state.chars, encoded, sizeof(encoded));
+    assert(fat32_lfn_decode(&encoded_state, decoded));
+    assert(strcmp(decoded, unicode_name) == 0);
+
+    char maximum_name[257];
+    memset(maximum_name, 'a', 255U);
+    maximum_name[255] = 0;
+    assert(fat32_lfn_encode_utf8(maximum_name, encoded, &encoded_length));
+    assert(encoded_length == 255U && encoded[255] == 0U);
+    maximum_name[255] = 'a';
+    maximum_name[256] = 0;
+    assert(!fat32_lfn_encode_utf8(maximum_name, encoded, &encoded_length));
+
+    char too_many_utf8_bytes[257];
+    for (unsigned int i = 0U; i < 128U; ++i)
+    {
+        too_many_utf8_bytes[i * 2U] = (char)0xC3U;
+        too_many_utf8_bytes[i * 2U + 1U] = (char)0xA9U;
+    }
+    too_many_utf8_bytes[256] = 0;
+    assert(!fat32_lfn_encode_utf8(too_many_utf8_bytes, encoded, &encoded_length));
+
+    const char overlong[] = {(char)0xC0, (char)0xAF, 0};
+    const char truncated_three[] = {(char)0xE2, (char)0x82, 0};
+    const char truncated_four[] = {(char)0xF0, (char)0x9F, (char)0x98, 0};
+    const char stray_continuation[] = {(char)0x80, 0};
+    const char surrogate_scalar[] = {(char)0xED, (char)0xA0, (char)0x80, 0};
+    const char too_large_scalar[] = {(char)0xF4, (char)0x90, (char)0x80, (char)0x80, 0};
+    assert(!fat32_lfn_encode_utf8(overlong, encoded, &encoded_length));
+    assert(!fat32_lfn_encode_utf8(truncated_three, encoded, &encoded_length));
+    assert(!fat32_lfn_encode_utf8(truncated_four, encoded, &encoded_length));
+    assert(!fat32_lfn_encode_utf8(stray_continuation, encoded, &encoded_length));
+    assert(!fat32_lfn_encode_utf8(surrogate_scalar, encoded, &encoded_length));
+    assert(!fat32_lfn_encode_utf8(too_large_scalar, encoded, &encoded_length));
+    assert(!fat32_lfn_encode_utf8("bad/name", encoded, &encoded_length));
+    assert(!fat32_lfn_encode_utf8("bad\\name", encoded, &encoded_length));
+    assert(!fat32_lfn_encode_utf8("bad|name", encoded, &encoded_length));
+    assert(!fat32_lfn_encode_utf8("trailing.", encoded, &encoded_length));
+    assert(!fat32_lfn_encode_utf8("trailing ", encoded, &encoded_length));
+    assert(!fat32_lfn_encode_utf8(".", encoded, &encoded_length));
+    assert(!fat32_lfn_encode_utf8("..", encoded, &encoded_length));
+
     puts("FAT32 LFN host tests passed");
     return 0;
 }

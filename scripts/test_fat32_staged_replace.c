@@ -476,6 +476,10 @@ int main(void)
         fat_entry(TEST_FAT1_LBA, corrupt_file.first_cluster);
     assert(corrupt_file_next >= 2U &&
            corrupt_file_next <= 0x0FFFFFFFU);
+    const uint32_t corrupt_file_second_next =
+        fat_entry(TEST_FAT1_LBA, corrupt_file_next);
+    assert(corrupt_file_second_next >= 2U &&
+           corrupt_file_second_next <= 0x0FFFFFFFU);
     set_fat_entry(corrupt_file.first_cluster, 0x0FFFFFF7U);
     assert(fat32_read_file(corrupt_file.first_cluster, corrupt_file.size,
                            corrupt_readback, sizeof(corrupt_readback)) == -1);
@@ -496,7 +500,7 @@ int main(void)
     set_fat_entry(corrupt_file_next, corrupt_file.first_cluster);
     assert(fat32_read_file(corrupt_file.first_cluster, corrupt_file.size,
                            corrupt_readback, sizeof(corrupt_readback)) == -1);
-    set_fat_entry(corrupt_file_next, 0x0FFFFFFFU);
+    set_fat_entry(corrupt_file_next, corrupt_file_second_next);
 
     assert(fat32_read_file(corrupt_file.first_cluster, corrupt_file.size,
                            corrupt_readback, sizeof(corrupt_readback)) ==

@@ -64,6 +64,22 @@ static uint32_t get32(const uint8_t* bytes)
            ((uint32_t)bytes[3] << 24U);
 }
 
+static void set_fat_entry(uint32_t cluster, uint32_t value)
+{
+    const uint64_t byte_offset = (uint64_t)cluster * 4U;
+    for (uint32_t copy = 0U; copy < 2U; ++copy)
+    {
+        const uint32_t copy_lba = copy == 0U ? TEST_FAT1_LBA : TEST_FAT2_LBA;
+        const uint64_t lba = (uint64_t)copy_lba +
+                             byte_offset / TEST_BYTES_PER_SECTOR;
+        const uint32_t offset =
+            (uint32_t)(byte_offset % TEST_BYTES_PER_SECTOR);
+        assert(lba < TEST_TOTAL_SECTORS);
+        put32(disk_image + (size_t)lba * TEST_BYTES_PER_SECTOR + offset,
+              value);
+    }
+}
+
 static int sector_is_zero(const uint8_t* bytes)
 {
     for (uint32_t i = 0U; i < TEST_BYTES_PER_SECTOR; ++i)
@@ -442,6 +458,57 @@ int main(void)
     assert(fat32_create_file(maximum_path) == 0);
     (void)find_named_entry(fat32_root_cluster(), maximum_component);
     assert(fat32_delete_path(maximum_path) == 0);
+
+    /*
+     * Corrupt both FAT mirrors in the private image. Read APIs must fail
+     * closed on invalid next-cluster markers, and directory enumeration must
+     * terminate with an error on a cyclic directory chain.
+     */
+    assert(fat32_create_file("/CORRUPT.BIN") == 0);
+    char corrupt_payload[1024];
+    char corrupt_readback[1200];
+    memset(corrupt_payload, 'C', sizeof(corrupt_payload));
+    assert(fat32_write_file("/CORRUPT.BIN", corrupt_payload,
+                            (uint32_t)sizeof(corrupt_payload)) == 0);
+    fat32_dirent_t corrupt_file =
+        find_named_entry(fat32_root_cluster(), "CORRUPT.BIN");
+    const uint32_t corrupt_file_next =
+        fat_entry(TEST_FAT1_LBA, corrupt_file.first_cluster);
+    assert(corrupt_file_next >= 2U &&
+           corrupt_file_next <= 0x0FFFFFFFU);
+    set_fat_entry(corrupt_file.first_cluster, 0x0FFFFFF7U);
+    assert(fat32_read_file(corrupt_file.first_cluster, corrupt_file.size,
+                           corrupt_readback, sizeof(corrupt_readback)) == -1);
+    assert(fat32_read_file_range(corrupt_file.first_cluster, corrupt_file.size,
+                                 512U, corrupt_readback, 32U) == -1);
+    set_fat_entry(corrupt_file.first_cluster, corrupt_file_next);
+    assert(fat32_read_file(corrupt_file.first_cluster, corrupt_file.size,
+                           corrupt_readback, sizeof(corrupt_readback)) ==
+           (int)sizeof(corrupt_payload));
+    assert(memcmp(corrupt_readback, corrupt_payload,
+                  sizeof(corrupt_payload)) == 0);
+    assert(fat32_delete_path("/CORRUPT.BIN") == 0);
+
+    assert(fat32_create_directory("/BAD_CHAIN") == 0);
+    const uint32_t bad_directory =
+        find_named_directory(fat32_root_cluster(), "BAD_CHAIN");
+    const uint32_t bad_directory_lba =
+        TEST_DATA_LBA + (bad_directory - 2U);
+    uint8_t* bad_directory_sector =
+        disk_image + (size_t)bad_directory_lba * TEST_BYTES_PER_SECTOR;
+    for (uint32_t offset = 64U; offset < TEST_BYTES_PER_SECTOR; offset += 32U)
+        bad_directory_sector[offset] = 0xE5U;
+
+    const uint32_t directory_end =
+        fat_entry(TEST_FAT1_LBA, bad_directory);
+    assert(directory_end >= 0x0FFFFFF8U);
+    set_fat_entry(bad_directory, bad_directory);
+    fat32_dirent_t corrupt_entries[32];
+    assert(fat32_list_directory(bad_directory, corrupt_entries, 32U) == -1);
+    set_fat_entry(bad_directory, directory_end);
+    bad_directory_sector[64] = 0U;
+    assert(fat32_list_directory(bad_directory, corrupt_entries, 32U) == 0);
+    assert(fat32_delete_path("/BAD_CHAIN") == 0);
 
     const char malformed_utf8_path[] = {
         '/', (char)0xC0, (char)0xAF, '.', 't', 'x', 't', 0

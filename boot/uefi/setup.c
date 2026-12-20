@@ -1118,6 +1118,18 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *system_tab
         status = copy_file(source_root, L"\\ETC\\SYSTEM.CONF",
                            system_root, L"\\ETC\\SYSTEM.CONF", 4096U);
 
+    /*
+     * Only a completed installation opts this ESP into writable UEFI boots.
+     * Live/test media do not contain this exact marker and stay read-only.
+     */
+    static const char installed_marker[] = "VANTAOS_INSTALLED_SYSTEM=1\n";
+    if (!EFI_ERROR(status))
+        status = write_text_file(
+            efi_root, L"\\EFI\\VANTA\\WRITABLE.CFG",
+            installed_marker, (UINTN)(sizeof(installed_marker) - 1U));
+    if (!EFI_ERROR(status))
+        serial_write("VANTAOS_SETUP_STORAGE_POLICY_WRITABLE_OK\\n");
+
     char encoded[VANTA_SETUP_CONFIG_MAX_BYTES];
     size_t encoded_length = 0U;
     if (!EFI_ERROR(status) &&

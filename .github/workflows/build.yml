@@ -123,6 +123,12 @@ jobs:
       - name: Test real-hardware interrupt, firmware-table and input robustness
         run: python3 scripts/test_hardware_input_robustness.py
 
+      - name: Test bounded UEFI recovery load-option parsing
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \\
+            scripts/test_uefi_boot_options.c -o /tmp/vantaos-uefi-boot-options-test
+          /tmp/vantaos-uefi-boot-options-test
+
       - name: Test bounded boot memory-map region coalescing
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -Iinclude \

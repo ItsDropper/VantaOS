@@ -24,7 +24,7 @@ Use **Up/Down** or **W/S** to move and **Enter** to select. The menu is designed
 - The current recovery selection is implemented for the **BIOS/GRUB Multiboot path only**. The separate UEFI loader loads the kernel directly and does not yet carry a recovery request through the normalized boot contract. UEFI recovery selection must not be assumed to work.
 - Screenshot capture currently depends on a host QEMU monitor. VantaOS does not yet write screenshots to persistent storage.
 - Safe mode is intentionally not listed: optional-component boot policy is not implemented.
-- The installer is intentionally not listed yet. The kernel has partition-table discovery and block writes, but does not yet provide a verified partition-table writer, FAT32 formatter, or complete bootloader installation pipeline. An installer UI must not offer a destructive Install button before those operations work end-to-end on disposable QEMU disks.
+- Installation is a separate **UEFI-only** setup application, not a recovery menu action. It writes a GPT layout, formats the EFI and system FAT32 volumes, deploys the UEFI loader/kernel and ring-3 applications, persists setup defaults, and is exercised by the disposable-disk OVMF install/readback/reboot workflow. It is still experimental and has not been validated on physical hardware; see [Installer plan](INSTALLER_PLAN.md).
 - Recovery is for a running kernel that has reached the explicit recovery entry. It is not a way to resume after a fatal kernel panic or repair arbitrary kernel-memory corruption.
 - Restart/shutdown are best-effort legacy/emulator operations; behavior on physical hardware varies and is not claimed as verified.
 

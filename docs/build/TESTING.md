@@ -10,7 +10,7 @@ FAT32 currently accepts only writable 512-byte-sector devices. Device selection 
 
 ## FAT32 file-chain corruption coverage
 
-The staged-replacement host fixture corrupts both FAT mirrors and verifies that full-file and ranged reads fail closed for invalid links, self-loops, and multi-cluster cycles. The read paths use constant-space Brent cycle detection so a corrupt chain cannot satisfy a size-bounded read by returning the same cluster contents repeatedly. The test restores the original chain and verifies the file remains readable afterward.
+The staged-replacement host fixture corrupts both FAT mirrors and verifies that full-file and ranged reads fail closed for invalid links, self-loops, and multi-cluster cycles. The read paths use constant-space Floyd cycle detection so a corrupt chain cannot satisfy a size-bounded read by returning the same cluster contents repeatedly. The test restores the original chain and verifies the file remains readable afterward.
 
 ## Terminal path resolution
 

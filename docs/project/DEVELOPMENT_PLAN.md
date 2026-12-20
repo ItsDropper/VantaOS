@@ -127,7 +127,7 @@ M4.3's planned QEMU/software acceptance criteria are complete and the merged imp
 - [x] Add cross-directory file and directory moves, update on-disk `..` ancestry, reject descendant cycles and occupied destinations, and verify nested data after remount.
 - [ ] Add journaled crash-atomic replacement, concurrent FAT32 mutation protection, and broader persistence/corruption tests.
 - [x] Add corrupt-chain regressions for invalid FAT pointers and cyclic directories; fail closed on malformed read/enumeration paths.
-- [x] Detect self-referential and multi-cluster FAT cycles during size-bounded full-file and ranged reads using constant-space cycle detection.
+- [x] Detect self-referential and multi-cluster FAT cycles during size-bounded full-file and ranged reads using constant-space Floyd cycle detection.
 - [ ] Expand corruption recovery and consistent error propagation.
 
 ### M5.5 — User-space desktop application platform

@@ -359,6 +359,11 @@ static nvx_gsp_rmapi_status_t wait_core_operation(
        !objects->in_flight_operation.handle.valid)
         return NVX_GSP_RMAPI_INVALID_ARGUMENT;
     stage=objects->in_flight_stage;
+    if((stage<=NVX_GSP_RM_CORE_CREATE_VASPACE&&
+        objects->in_flight_operation.function!=NVX_GSP_RPC_FN_RM_ALLOC)||
+       (stage>=NVX_GSP_RM_CORE_FREE_VASPACE&&
+        objects->in_flight_operation.function!=NVX_GSP_RPC_FN_FREE))
+        return NVX_GSP_RMAPI_INVALID_ARGUMENT;
     status=nvx_gsp_rmapi_wait(manager,&objects->in_flight_operation,
         scratch,scratch_size,response,response_capacity,timeout_ms,
         poll_interval_ms,delay_ms,delay_context);

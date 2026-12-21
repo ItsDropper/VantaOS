@@ -63,6 +63,15 @@ int pci_write_config32(const struct pci_device *device, uint8_t offset, uint32_t
 int pci_find_capability(const struct pci_device *device, uint8_t capability_id,
                         uint8_t *out_offset);
 /* PCIe extended config space (0x100-0xFFF), available with valid ACPI MCFG. */
+/* Configure one edge-triggered, physical-destination MSI message. The caller
+ * must register the vector handler before enabling MSI and disable MSI before
+ * releasing that vector. Destination IDs above 255 are rejected because the
+ * legacy MSI address format used here carries an 8-bit APIC destination ID.
+ */
+int pci_enable_msi(const struct pci_device* device, uint8_t vector,
+                   uint32_t destination_apic_id);
+/* Mask MSI delivery by clearing the capability's MSI Enable bit. */
+int pci_disable_msi(const struct pci_device* device);
 int pci_read_config_extended32(const struct pci_device* device,
                                uint16_t offset, uint32_t* value);
 int pci_find_extended_capability(const struct pci_device* device,

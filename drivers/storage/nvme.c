@@ -430,6 +430,7 @@ static void nvme_irq_handler(uint8_t vector,void* context)
     (void)vector;
     if(!c||!c->initialized||!c->io_queue_ready||!c->msi_enabled)
         return;
+    __atomic_add_fetch(&c->io_irq_count,1U,__ATOMIC_RELAXED);
     /*
      * Never spin in hard-IRQ context. If submission/recovery briefly owns the
      * queue lock, the process-side timeout/timer path drains the same CQ later.
@@ -437,7 +438,6 @@ static void nvme_irq_handler(uint8_t vector,void* context)
     if(!spinlock_try_lock_irqsave(&c->io_lock,&flags))
         return;
     (void)nvme_drain_io_completions_locked(c);
-    __atomic_add_fetch(&c->io_irq_count,1U,__ATOMIC_RELAXED);
     spinlock_unlock_irqrestore(&c->io_lock,flags);
 }
 

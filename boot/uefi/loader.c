@@ -1026,13 +1026,17 @@ static void collect_boot_device_identity(
                 return;
             }
 
+            uint32_t partition_number = uefi_read_u32(bytes + 4U);
+            uint64_t partition_start = uefi_read_u64(bytes + 8U);
+            uint64_t partition_size = uefi_read_u64(bytes + 16U);
+            if (partition_number == 0U || partition_size == 0U ||
+                partition_start > UINT64_MAX - partition_size)
+                return;
+
             boot_info->boot_device_identity_scheme = scheme;
-            boot_info->boot_device_partition_number =
-                uefi_read_u32(bytes + 4U);
-            boot_info->boot_device_partition_start_lba =
-                uefi_read_u64(bytes + 8U);
-            boot_info->boot_device_partition_size_lba =
-                uefi_read_u64(bytes + 16U);
+            boot_info->boot_device_partition_number = partition_number;
+            boot_info->boot_device_partition_start_lba = partition_start;
+            boot_info->boot_device_partition_size_lba = partition_size;
             for (UINTN i = 0U; i < signature_length; ++i)
                 boot_info->boot_device_signature[i] = signature[i];
             boot_info->flags |= VANTA_BOOT_FLAG_DEVICE_IDENTITY_VALID;

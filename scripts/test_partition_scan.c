@@ -170,7 +170,7 @@ int main(void)
     ebr = d.data + 100U * SS;
     ebr[510] = 0x55U; ebr[511] = 0xAAU;
     mbr_entry(ebr, 0U, 0x0CU, 1U, 10U);
-    ebr[MBR_OFF + 16U] = 1U; /* Nonzero reserved/status byte in an empty link. */
+    ebr[446U + 16U] = 1U; /* Nonzero reserved/status byte in an empty link. */
     assert(partition_scan(memread,&d,d.sectors,out,PARTITION_SCAN_MAX,&n)==PARTITION_SCAN_BAD_TABLE);
     free(d.data);return 0;
 }

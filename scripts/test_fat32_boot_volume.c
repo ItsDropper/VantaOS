@@ -191,5 +191,10 @@ int main(void)
     assert(fat32_is_mounted());
     assert(fat32_root_cluster() == 2U);
 
+    /* A wrong MBR disk signature must not match the same start/size. */
+    devices[0].partition_mbr_disk_signature[3] ^= 0x01U;
+    fat32_initialize();
+    assert(!fat32_is_mounted());
+
     return 0;
 }

@@ -175,20 +175,9 @@ static nvx_hwval_stage_status_t st_rm_device_objects(
     nvx_hwval_add_u64(r,"vaspace_alloc_response_size",
         p->rm.operation[2].response_size);
 
-    if(rc!=0||p->rm.create_status!=NVX_GSP_RMAPI_OK||
-       p->rm.independent_rpc_validated!=1U||flags!=7U||
-       p->rm.in_flight_stage!=0U)
-    {
-        r->reason="RM root client, device, and VA-space allocation did not complete";
+    if(rc!=0||flags!=7U||!nvx_gsp_adapter_rm_progress_complete(&p->rm)) {
+        r->reason="RM core-object allocation lacks three decoded successful responses";
         return NVX_HWVAL_FAIL;
-    }
-    for(unsigned i=0U;i<3U;i++) {
-        if(p->rm.operation[i].status!=NVX_GSP_RMAPI_OK||
-           p->rm.operation[i].remote_status!=0U||
-           p->rm.operation[i].response_size<32U) {
-            r->reason="an RM core-object allocation lacks a decoded successful response";
-            return NVX_HWVAL_FAIL;
-        }
     }
     return NVX_HWVAL_PASS;
 }

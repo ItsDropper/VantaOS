@@ -503,14 +503,18 @@ nvx_gsp_rmapi_status_t nvx_gsp_rm_create_core_objects(
     nvx_gsp_rmapi_delay_fn delay_ms,void *delay_context,
     nvx_gsp_rm_core_objects_t *out)
 {
-    if(out)*out=(nvx_gsp_rm_core_objects_t){0};
-    if(!manager||!client||!device||!vaspace||client==device||
+    if(!out||!manager||!client||!device||!vaspace||client==device||
        client==vaspace||device==vaspace||!scratch||!response||
        response_capacity<ALLOC_HEADER_BYTES||!timeout_ms||!poll_interval_ms||
-       !delay_ms||!out||
+       !delay_ms||
+       overlaps(out,sizeof(*out),manager,sizeof(*manager))||
        overlaps(out,sizeof(*out),scratch,scratch_size)||
        overlaps(out,sizeof(*out),response,response_capacity))
         return NVX_GSP_RMAPI_INVALID_ARGUMENT;
+    if(out->client_created||out->device_created||out->vaspace_created||
+       out->in_flight_stage||out->in_flight_operation.handle.valid)
+        return NVX_GSP_RMAPI_BUSY;
+    *out=(nvx_gsp_rm_core_objects_t){0};
     out->client_handle=client;
     out->device_handle=device;
     out->vaspace_handle=vaspace;

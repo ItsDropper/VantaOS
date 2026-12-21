@@ -231,7 +231,7 @@ static partition_scan_status_t scan_mbr(partition_read_fn read, void *ctx,
         if (!type || extended_type(type) || !length || start <= current || start < ext_base ||
             start + length > ext_base + ext_length || !range_ok(start, length, disk))
             return PARTITION_SCAN_BAD_TABLE;
-        int added = append(out, cap, &count, start, length, type, PARTITION_SCHEME_MBR, 0, 0);
+        int added = append(out, cap, &count, start, length, type, PARTITION_SCHEME_MBR, 0, 0, 0);
         if (added <= 0) return added < 0 ? PARTITION_SCAN_BAD_TABLE : PARTITION_SCAN_CAPACITY;
         const uint8_t *link = ebr + MBR_OFF + 16U;
         uint8_t link_type = link[4U]; uint64_t relative = rd32(link + 8U);

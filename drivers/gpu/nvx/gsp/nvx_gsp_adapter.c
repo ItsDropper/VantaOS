@@ -90,6 +90,25 @@ void nvx_gsp_adapter_capture_rm_progress(
     memcpy(out->operation,objects->operation,sizeof(out->operation));
 }
 
+int nvx_gsp_adapter_rm_progress_complete(
+    const nvx_gsp_adapter_rm_progress_t *progress)
+{
+    if(!progress||progress->create_status!=NVX_GSP_RMAPI_OK||
+       progress->independent_rpc_validated!=1U||
+       progress->client_handle==0U||progress->device_handle==0U||
+       progress->vaspace_handle==0U||progress->client_created!=1U||
+       progress->device_created!=1U||progress->vaspace_created!=1U||
+       progress->in_flight_stage!=0U)
+        return 0;
+    for(unsigned i=0U;i<3U;i++) {
+        if(progress->operation[i].status!=NVX_GSP_RMAPI_OK||
+           progress->operation[i].remote_status!=0U||
+           progress->operation[i].response_size<32U)
+            return 0;
+    }
+    return 1;
+}
+
 #ifndef NVX_GSP_ADAPTER_HOST_TEST
 
 /* Bounded, always-terminated copy; the freestanding kernel has no strncpy. */

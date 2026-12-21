@@ -124,7 +124,8 @@ static void initialize_devices(void)
     {
         devices[i].sector_count = TEST_SECTORS;
         devices[i].sector_size = TEST_SECTOR_SIZE;
-        devices[i].flags = BLOCK_DEVICE_PARTITION;
+        devices[i].flags = BLOCK_DEVICE_PARTITION |
+            (i == 0U ? BLOCK_DEVICE_READ_ONLY : 0U);
         devices[i].partition_scheme = PARTITION_SCHEME_GPT;
         devices[i].partition_start_lba = 40U + i * 200U;
         devices[i].partition_size_lba = TEST_SECTORS;
@@ -159,6 +160,7 @@ int main(void)
     fat32_initialize();
     assert(fat32_is_mounted());
     assert(fat32_root_cluster() == 2U);
+    assert((devices[0].flags & BLOCK_DEVICE_READ_ONLY) != 0U);
 
     /* Reordering block-device enumeration must not change the selected volume. */
     enumeration[0] = &devices[1];

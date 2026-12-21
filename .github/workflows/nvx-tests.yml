@@ -447,7 +447,7 @@ jobs:
             scripts/test_nvx_gsp_rmapi.c drivers/gpu/nvx/gsp/nvx_gsp_rmapi.c \
             -o /tmp/vantaos-nvx-gsp-rmapi-test
 
-      - name: Test GSP RM allocation, control, free payloads and status decoding
+      - name: Test GSP RM payloads, status decoding and core-object timeout resume
         run: /tmp/vantaos-nvx-gsp-rmapi-test
 
       - name: Compile GSP static-info decoder tests with strict warnings

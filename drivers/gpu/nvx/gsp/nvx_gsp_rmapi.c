@@ -165,6 +165,7 @@ nvx_gsp_rmapi_status_t nvx_gsp_rmapi_wait(
        overlaps(manager,sizeof(*manager),scratch,scratch_size)||
        overlaps(scratch,scratch_size,response,response_capacity))
         return NVX_GSP_RMAPI_INVALID_ARGUMENT;
+    operation->remote_status=UINT32_MAX;
     for(;;) {
         nvx_gsp_rpc_view_t unmatched={0};
         nvx_gsp_rpc_result_t result={0};

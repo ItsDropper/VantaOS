@@ -65,6 +65,13 @@ int main(void)
     gpt_image(&d);
     assert(partition_scan(memread,&d,d.sectors,out,PARTITION_SCAN_MAX,&n)==PARTITION_SCAN_OK);
     assert(n==2U&&out[0].start_lba==40U&&out[1].start_lba==100U&&out[0].scheme==PARTITION_SCHEME_GPT);
+    /* The GPT type GUID and unique partition GUID must remain distinct. */
+    assert(out[0].type_guid[0] == 0x28U && out[0].type_guid[1] == 0x73U);
+    assert(out[0].unique_guid[0] == 1U && out[0].unique_guid[1] == 0U);
+    assert(out[1].unique_guid[0] == 2U && out[1].unique_guid[1] == 0U);
+    assert(out[0].unique_guid[0] != out[1].unique_guid[0]);
+    for (unsigned i = 1U; i < 16U; ++i)
+        assert(out[0].unique_guid[i] == out[1].unique_guid[i]);
     out[0].start_lba = 0x12345678U;
     d.data[SS+16U]^=1U;
     assert(partition_scan(memread,&d,d.sectors,out,PARTITION_SCAN_MAX,&n)==PARTITION_SCAN_BAD_TABLE);
@@ -85,6 +92,10 @@ int main(void)
     assert(partition_scan(memread,&d,d.sectors,out,PARTITION_SCAN_MAX,&n)==PARTITION_SCAN_BAD_TABLE);
     wipe(&d);d.data[510]=0x55;d.data[511]=0xAA;mbr_entry(d.data,0U,0x0CU,10U,100U);
     assert(partition_scan(memread,&d,d.sectors,out,PARTITION_SCAN_MAX,&n)==PARTITION_SCAN_OK&&n==1U);
+    for (unsigned i = 0U; i < 16U; ++i) {
+        assert(out[0].type_guid[i] == 0U);
+        assert(out[0].unique_guid[i] == 0U);
+    }
     d.sectors=50U;
     assert(partition_scan(memread,&d,d.sectors,out,PARTITION_SCAN_MAX,&n)==PARTITION_SCAN_BAD_TABLE);
     d.sectors=SECTORS;wipe(&d);d.data[510]=0x55;d.data[511]=0xAA;

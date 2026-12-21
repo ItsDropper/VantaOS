@@ -17,6 +17,8 @@ typedef struct {
     uint8_t mbr_type;
     uint8_t scheme;
     uint8_t type_guid[16];
+    /* GPT unique partition GUID; all zero for MBR partitions. */
+    uint8_t unique_guid[16];
     char name[PARTITION_NAME_MAX];
 } partition_scan_entry_t;
 typedef enum {

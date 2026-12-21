@@ -47,6 +47,8 @@ struct block_device {
  uint8_t partition_scheme;
  uint8_t partition_type;
  uint8_t partition_type_guid[16];
+ /* GPT unique partition GUID; zero for MBR and whole-disk devices. */
+ uint8_t partition_unique_guid[16];
  char partition_label[BLOCK_DEVICE_LABEL_MAX];
 };
 block_status_t block_device_register(block_device_t*);

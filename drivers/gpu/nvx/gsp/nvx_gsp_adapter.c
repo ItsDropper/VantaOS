@@ -68,6 +68,23 @@ done:
     return local.result;
 }
 
+void nvx_gsp_adapter_capture_rm_progress(
+    nvx_gsp_adapter_rm_progress_t *out,
+    const nvx_gsp_rm_core_objects_t *objects)
+{
+    if(!out)return;
+    memset(out,0,sizeof(*out));
+    if(!objects)return;
+    out->client_handle=objects->client_handle;
+    out->device_handle=objects->device_handle;
+    out->vaspace_handle=objects->vaspace_handle;
+    out->client_created=objects->client_created;
+    out->device_created=objects->device_created;
+    out->vaspace_created=objects->vaspace_created;
+    out->in_flight_stage=objects->in_flight_stage;
+    memcpy(out->operation,objects->operation,sizeof(out->operation));
+}
+
 #ifndef NVX_GSP_ADAPTER_HOST_TEST
 
 /* Bounded, always-terminated copy; the freestanding kernel has no strncpy. */
@@ -87,10 +104,20 @@ static nvx_firmware_provider_t g_provider;
 static nvx_gsp_system_info_t g_facts;             /* intentionally empty */
 static uint8_t g_session_live;
 static nvx_gsp_adapter_progress_t g_progress;
+static nvx_gsp_rm_core_objects_t g_core_objects;
+static uint8_t g_rm_scratch[NVX_GSP_RMAPI_MAX_PARAMS];
+static uint8_t g_rm_response[NVX_GSP_RMAPI_MAX_PARAMS];
+static uint32_t g_rm_create_status;
+static uint32_t g_rm_destroy_status;
+static uint8_t g_rm_independent_rpc_validated;
 
 const nvx_gsp_adapter_progress_t *nvx_gsp_adapter_progress(void)
 {
     g_progress.session_live = g_session_live;
+    nvx_gsp_adapter_capture_rm_progress(&g_progress.rm,&g_core_objects);
+    g_progress.rm.create_status=g_rm_create_status;
+    g_progress.rm.destroy_status=g_rm_destroy_status;
+    g_progress.rm.independent_rpc_validated=g_rm_independent_rpc_validated;
     return &g_progress;
 }
 

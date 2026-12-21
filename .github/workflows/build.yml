@@ -298,6 +298,24 @@ jobs:
             scripts/test_timer_math.c -o /tmp/vantaos-timer-math-test
           /tmp/vantaos-timer-math-test
 
+      - name: Test read-only ELF page-cache lifetime and concurrent references
+        run: |
+          gcc -std=gnu11 -O2 -Wall -Wextra -Werror -pthread \
+            -Iscripts/test_stubs_smp -Iinclude \
+            scripts/test_vm_page_cache.c \
+            -o /tmp/vantaos-vm-page-cache-test
+          /tmp/vantaos-vm-page-cache-test
+          gcc -std=gnu11 -g -fsanitize=thread -pthread \
+            -Iscripts/test_stubs_smp -Iinclude \
+            scripts/test_vm_page_cache.c \
+            -o /tmp/vantaos-vm-page-cache-tsan
+          /tmp/vantaos-vm-page-cache-tsan
+          gcc -std=gnu11 -g -fsanitize=address,undefined -pthread \
+            -Iscripts/test_stubs_smp -Iinclude \
+            scripts/test_vm_page_cache.c \
+            -o /tmp/vantaos-vm-page-cache-asan
+          /tmp/vantaos-vm-page-cache-asan
+
       - name: Test demand-paging region table, fault classifier and wiring
         run: |
           gcc -std=gnu11 -O2 -Wall -Wextra -Werror \

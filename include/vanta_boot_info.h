@@ -106,6 +106,14 @@ typedef struct vanta_boot_info
     uint64_t legacy_info_length;
     uint64_t legacy_mmap_address;
     uint64_t legacy_mmap_length;
+
+    /* EFI Hard Drive Media Device Path identity for the loaded application. */
+    uint32_t boot_device_identity_scheme;
+    uint32_t boot_device_partition_number;
+    uint64_t boot_device_partition_start_lba;
+    uint64_t boot_device_partition_size_lba;
+    /* GPT: 16-byte unique partition GUID. MBR: first four bytes are disk ID. */
+    uint8_t boot_device_signature[16];
 } vanta_boot_info_t;
 
 /*

@@ -551,14 +551,14 @@ static int nvme_recover_controller(nvme_controller_t* c)
     c->initialized=0U;
     c->io_queue_ready=0U;
     if(!nvme_disable_irq(c)) {
-        serial_write("VANTAOS_NVME_RECOVERY_MSI_DISABLE_FAIL\\n");
+        serial_write("VANTAOS_NVME_RECOVERY_MSI_DISABLE_FAIL\n");
         return 0;
     }
     uint32_t cc=mmio_read32(c->registers,0x14U);
     if(cc&NVME_CC_EN)
         mmio_write32(c->registers,0x14U,cc&~NVME_CC_EN);
     if(!wait_ready(c,0)) {
-        serial_write("VANTAOS_NVME_RECOVERY_QUIESCE_TIMEOUT\\n");
+        serial_write("VANTAOS_NVME_RECOVERY_QUIESCE_TIMEOUT\n");
         return 0;
     }
 
@@ -601,6 +601,7 @@ static int nvme_recover_controller(nvme_controller_t* c)
                  NVME_CC_EN|(6U<<16)|(4U<<20));
     if(!wait_ready(c,1))
         goto failed;
+    __atomic_store_n(&c->failed,0U,__ATOMIC_RELEASE);
 
     /* Handler/vector is ready before the CQ advertises interrupt delivery. */
     (void)nvme_configure_irq(c);
@@ -626,7 +627,7 @@ static int nvme_recover_controller(nvme_controller_t* c)
 
     c->io_queue_ready=1U;
     __atomic_store_n(&c->failed,0U,__ATOMIC_RELEASE);
-    serial_write("VANTAOS_NVME_QUEUE_RECOVERY_OK\\n");
+    serial_write("VANTAOS_NVME_QUEUE_RECOVERY_OK\n");
     return 1;
 
 failed:
@@ -636,11 +637,11 @@ failed:
     (void)nvme_disable_irq(c);
     mmio_write32(c->registers,0x14U,0U);
     if(!wait_ready(c,0)) {
-        serial_write("VANTAOS_NVME_RECOVERY_DMA_RETAINED\\n");
+        serial_write("VANTAOS_NVME_RECOVERY_DMA_RETAINED\n");
     } else {
         if(!nvme_release_irq(c))
-            serial_write("VANTAOS_NVME_IRQ_RELEASE_FAIL\\n");
-        serial_write("VANTAOS_NVME_RECOVERY_RESTART_FAIL\\n");
+            serial_write("VANTAOS_NVME_IRQ_RELEASE_FAIL\n");
+        serial_write("VANTAOS_NVME_RECOVERY_RESTART_FAIL\n");
     }
     return 0;
 }

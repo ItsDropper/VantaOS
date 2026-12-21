@@ -881,97 +881,144 @@ static int nvme_submit_io_sync(nvme_controller_t* c,nvme_command_t* command,
     return completed;
 }
 
-static block_status_t namespace_transfer(nvme_namespace_t* ns, uint64_t lba,
-                                         uint32_t count, void* buffer,
-                                         int write)
+
+static block_status_t namespace_transfer(nvme_namespace_t* ns,uint64_t lba,
+                                         uint32_t count,void* buffer,int write)
 {
-    if (!ns || !ns->used || !buffer || count == 0U)
+    if(!ns||!ns->used||!buffer||count==0U)
         return BLOCK_STATUS_INVALID;
-    nvme_controller_t* c = ns->controller;
-    if (!c || !c->initialized)
+    nvme_controller_t* c=ns->controller;
+    if(!c||!c->initialized)
         return BLOCK_STATUS_NOT_READY;
-    if (lba >= ns->sector_count || (uint64_t)count > ns->sector_count - lba)
+    if(lba>=ns->sector_count||(uint64_t)count>ns->sector_count-lba)
         return BLOCK_STATUS_OUT_OF_RANGE;
-    if ((uint64_t)count > UINT32_MAX / ns->sector_size)
+    if((uint64_t)count>UINT32_MAX/ns->sector_size)
         return BLOCK_STATUS_INVALID;
-    size_t total_bytes = (size_t)count * ns->sector_size;
-    if ((uintptr_t)buffer > UINTPTR_MAX - total_bytes)
+    size_t total_bytes=(size_t)count*ns->sector_size;
+    if((uintptr_t)buffer>UINTPTR_MAX-total_bytes)
         return BLOCK_STATUS_INVALID;
 
-    /* IRQ-save prevents same-CPU re-entry until this lock is preemption-aware. */
     /*
-     * IRQ-save prevents local preemption/re-entry while queue state is held.
-     * timer_get_monotonic_ms() uses calibrated TSC time with IF clear, so
-     * controller deadlines still advance inside this critical section.
+     * Serialize transfers without holding io_lock across device latency.
+     * The ISR never takes this gate; it only takes the short queue lock.
      */
-    uint64_t flags = spinlock_lock_irqsave(&c->io_lock);
-    if (c->failed) {
-        (void)nvme_recover_controller(c);
-        spinlock_unlock_irqrestore(&c->io_lock, flags);
-        return BLOCK_STATUS_IO_ERROR;
+    nvme_transfer_lock(c);
+    uint64_t flags=spinlock_lock_irqsave(&c->io_lock);
+    if(c->failed) {
+        int recovered=nvme_recover_controller(c);
+        spinlock_unlock_irqrestore(&c->io_lock,flags);
+        if(!recovered) {
+            nvme_transfer_unlock(c);
+            return BLOCK_STATUS_IO_ERROR;
+        }
+    } else {
+        spinlock_unlock_irqrestore(&c->io_lock,flags);
     }
-    block_status_t status = BLOCK_STATUS_OK;
-    uint32_t transferred = 0U;
-    uint8_t* user_buffer = (uint8_t*)buffer;
-    const uint32_t sectors_per_page = NVME_PAGE_SIZE / ns->sector_size;
-    uint32_t fallback_sectors_per_command = c->max_transfer_pages * sectors_per_page;
-    if (!fallback_sectors_per_command) {
-        spinlock_unlock_irqrestore(&c->io_lock, flags);
+
+    block_status_t status=BLOCK_STATUS_OK;
+    uint32_t transferred=0U;
+    uint8_t* user_buffer=(uint8_t*)buffer;
+    const uint32_t sectors_per_page=NVME_PAGE_SIZE/ns->sector_size;
+    uint32_t fallback_sectors_per_command=c->max_transfer_pages*sectors_per_page;
+    if(!fallback_sectors_per_command) {
+        nvme_transfer_unlock(c);
         return BLOCK_STATUS_IO_ERROR;
     }
 
-    while (transferred < count && !c->failed) {
-        uint32_t pending = 0U;
-        for (uint32_t i = 0; i < NVME_IO_SLOTS &&
-             i < (uint32_t)(c->queue_depth - 1U) && transferred < count; ++i) {
-            uint32_t sectors = count - transferred;
-            uintptr_t slot_start = (uintptr_t)user_buffer +
-                                   (size_t)transferred * ns->sector_size;
-            size_t first_page_offset = slot_start & (NVME_PAGE_SIZE - 1U);
-            size_t direct_capacity =
-                (size_t)c->max_transfer_pages * NVME_PAGE_SIZE - first_page_offset;
-            uint32_t direct_sectors = (uint32_t)(direct_capacity / ns->sector_size);
-            uint32_t max_sectors = direct_sectors ? direct_sectors :
-                                   fallback_sectors_per_command;
-            if (max_sectors > fallback_sectors_per_command)
-                max_sectors = fallback_sectors_per_command;
-            if (sectors > max_sectors) sectors = max_sectors;
-            prepare_io_command(c, ns, &c->io_slots[i], lba + transferred,
-                               sectors, (size_t)transferred * ns->sector_size,
-                               user_buffer, write);
-            transferred += sectors;
+    while(transferred<count) {
+        uint32_t pending=0U;
+        uint16_t original_tail;
+        int allow_halt;
+        flags=spinlock_lock_irqsave(&c->io_lock);
+        if(c->failed) {
+            int recovered=nvme_recover_controller(c);
+            spinlock_unlock_irqrestore(&c->io_lock,flags);
+            if(!recovered) {
+                status=BLOCK_STATUS_IO_ERROR;
+                break;
+            }
+            flags=spinlock_lock_irqsave(&c->io_lock);
+        }
+        original_tail=c->io_tail;
+        for(uint32_t i=0U;i<NVME_IO_SLOTS&&
+            i<(uint32_t)(c->queue_depth-1U)&&transferred<count;i++) {
+            uint32_t sectors=count-transferred;
+            uintptr_t slot_start=(uintptr_t)user_buffer+
+                (size_t)transferred*ns->sector_size;
+            size_t first_page_offset=slot_start&(NVME_PAGE_SIZE-1U);
+            size_t direct_capacity=
+                (size_t)c->max_transfer_pages*NVME_PAGE_SIZE-first_page_offset;
+            uint32_t direct_sectors=(uint32_t)(direct_capacity/ns->sector_size);
+            uint32_t max_sectors=direct_sectors?direct_sectors:
+                fallback_sectors_per_command;
+            if(max_sectors>fallback_sectors_per_command)
+                max_sectors=fallback_sectors_per_command;
+            if(sectors>max_sectors)
+                sectors=max_sectors;
+            if(!prepare_io_command(c,ns,&c->io_slots[i],lba+transferred,
+                sectors,(size_t)transferred*ns->sector_size,user_buffer,write)) {
+                for(uint32_t j=0U;j<pending;j++) {
+                    c->io_slots[j].active=0U;
+                    c->io_slots[j].completed=0U;
+                    c->io_slots[j].success=0U;
+                    c->io_slots[j].direct=0U;
+                    c->io_slots[j].page_count=0U;
+                }
+                c->io_tail=original_tail;
+                status=BLOCK_STATUS_IO_ERROR;
+                break;
+            }
+            transferred+=sectors;
             ++pending;
         }
-        __atomic_thread_fence(__ATOMIC_SEQ_CST);
-        *c->io_submission_doorbell = c->io_tail;
-        __atomic_thread_fence(__ATOMIC_SEQ_CST);
-        if (!complete_io_batch(c, pending)) {
-            status = BLOCK_STATUS_IO_ERROR;
-            if (c->failed)
-                (void)nvme_recover_controller(c);
+        if(status!=BLOCK_STATUS_OK||pending==0U) {
+            spinlock_unlock_irqrestore(&c->io_lock,flags);
+            if(status==BLOCK_STATUS_OK)status=BLOCK_STATUS_IO_ERROR;
             break;
         }
-        for (uint32_t i = 0; i < pending; ++i) {
-            nvme_io_slot_t* io = &c->io_slots[i];
-            if (!io->success) {
-                status = BLOCK_STATUS_IO_ERROR;
-            } else if (!write && !io->direct) {
-                size_t bytes = (size_t)io->sector_count * ns->sector_size;
-                size_t copied = 0U;
-                uint8_t* destination = user_buffer + io->byte_offset;
-                for (uint32_t page = 0; page < io->page_count; ++page) {
-                    size_t amount = bytes - copied;
-                    if (amount > NVME_PAGE_SIZE) amount = NVME_PAGE_SIZE;
-                    copy_bytes(destination + copied, io->pages[page].virtual_address,
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        *c->io_submission_doorbell=c->io_tail;
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        allow_halt=(flags&(1ULL<<9U))!=0U;
+        spinlock_unlock_irqrestore(&c->io_lock,flags);
+
+        if(!nvme_wait_io_batch(c,pending,allow_halt)) {
+            flags=spinlock_lock_irqsave(&c->io_lock);
+            if(c->failed)
+                (void)nvme_recover_controller(c);
+            spinlock_unlock_irqrestore(&c->io_lock,flags);
+            status=BLOCK_STATUS_IO_ERROR;
+            break;
+        }
+
+        flags=spinlock_lock_irqsave(&c->io_lock);
+        for(uint32_t i=0U;i<pending;i++) {
+            nvme_io_slot_t* io=&c->io_slots[i];
+            if(!__atomic_load_n(&io->success,__ATOMIC_ACQUIRE)) {
+                status=BLOCK_STATUS_IO_ERROR;
+            } else if(!write&&!io->direct) {
+                size_t bytes=(size_t)io->sector_count*ns->sector_size;
+                size_t copied=0U;
+                uint8_t* destination=user_buffer+io->byte_offset;
+                for(uint32_t page=0U;page<io->page_count;page++) {
+                    size_t amount=bytes-copied;
+                    if(amount>NVME_PAGE_SIZE)amount=NVME_PAGE_SIZE;
+                    copy_bytes(destination+copied,io->pages[page].virtual_address,
                                amount);
-                    copied += amount;
+                    copied+=amount;
                 }
             }
-            io->active = 0U;
+            io->active=0U;
+            io->completed=0U;
+            io->success=0U;
+            io->direct=0U;
+            io->page_count=0U;
         }
-        if (status != BLOCK_STATUS_OK) break;
+        spinlock_unlock_irqrestore(&c->io_lock,flags);
+        if(status!=BLOCK_STATUS_OK)
+            break;
     }
-    spinlock_unlock_irqrestore(&c->io_lock, flags);
+    nvme_transfer_unlock(c);
     return status;
 }
 

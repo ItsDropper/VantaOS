@@ -483,8 +483,7 @@ int paging_map_page(uintptr_t virtual_address, uintptr_t physical_address)
 {
     uint64_t saved_flags = paging_lock_acquire();
     if ((virtual_address % PAGE_SIZE) != 0 ||
-        (physical_address % PAGE_SIZE) != 0 ||
-        paging_current() != &kernel_address_space)
+        (physical_address % PAGE_SIZE) != 0)
     {
         paging_lock_release(saved_flags);
         return 0;
@@ -549,8 +548,7 @@ int paging_map_mmio_page(uintptr_t virtual_address, uintptr_t physical_address)
         !((virtual_address >= PAGING_MMIO_BASE &&
            virtual_address < PAGING_MMIO_BASE+PAGING_MMIO_SIZE) ||
           (virtual_address >= PAGING_GRAPHICS_BASE &&
-           virtual_address < PAGING_GRAPHICS_BASE+PAGING_GRAPHICS_SCANOUT_SIZE)) ||
-        paging_current() != &kernel_address_space)
+           virtual_address < PAGING_GRAPHICS_BASE+PAGING_GRAPHICS_SCANOUT_SIZE)))
     {
         paging_lock_release(saved_flags);
         return 0;
@@ -713,8 +711,7 @@ uintptr_t paging_firmware_virtual_address(uint64_t physical_address,
 void paging_unmap_page(uintptr_t virtual_address)
 {
     uint64_t saved_flags = paging_lock_acquire();
-    if ((virtual_address % PAGE_SIZE) != 0 ||
-        paging_current() != &kernel_address_space)
+    if ((virtual_address % PAGE_SIZE) != 0)
     {
         paging_lock_release(saved_flags);
         return;

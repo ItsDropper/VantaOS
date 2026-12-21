@@ -84,6 +84,7 @@ typedef struct nvx_gsp_unmap_memory_dma {
 typedef struct nvx_gsp_rmapi_result {
     nvx_gsp_rpc_handle_t handle;
     uint32_t function;
+    uint32_t remote_status;
     size_t response_size;
 } nvx_gsp_rmapi_result_t;
 
@@ -256,14 +257,34 @@ typedef struct nvx_gsp_channel_alloc_params {
     uint32_t tpc_config_id;
 } nvx_gsp_channel_alloc_params_t;
 
+typedef enum nvx_gsp_rm_core_stage {
+    NVX_GSP_RM_CORE_CREATE_CLIENT = 1U,
+    NVX_GSP_RM_CORE_CREATE_DEVICE = 2U,
+    NVX_GSP_RM_CORE_CREATE_VASPACE = 3U,
+    NVX_GSP_RM_CORE_FREE_VASPACE = 4U,
+    NVX_GSP_RM_CORE_FREE_DEVICE = 5U,
+    NVX_GSP_RM_CORE_FREE_CLIENT = 6U
+} nvx_gsp_rm_core_stage_t;
+
+typedef struct nvx_gsp_rm_core_operation_record {
+    uint32_t status;          /* nvx_gsp_rmapi_status_t */
+    uint32_t remote_status;   /* raw RM status, UINT32_MAX if unavailable */
+    uint32_t response_size;
+} nvx_gsp_rm_core_operation_record_t;
+
 typedef struct nvx_gsp_rm_core_objects {
     uint32_t client_handle;
     uint32_t device_handle;
     uint32_t vaspace_handle;
+    uint32_t device_flags;
+    uint64_t device_va_space_size;
+    uint64_t vaspace_limit;
     uint8_t client_created;
     uint8_t device_created;
     uint8_t vaspace_created;
-    uint8_t in_flight_stage; /* 1=root, 2=device, 3=VA space; nonzero means outcome uncertain. */
+    uint8_t in_flight_stage; /* nvx_gsp_rm_core_stage_t; nonzero blocks reuse/teardown. */
+    nvx_gsp_rmapi_result_t in_flight_operation;
+    nvx_gsp_rm_core_operation_record_t operation[6]; /* create client/device/VA, then free VA/device/client */
 } nvx_gsp_rm_core_objects_t;
 
 /*
@@ -276,6 +297,17 @@ typedef struct nvx_gsp_rm_core_objects {
  * Stops at the first failure and preserves all still-live ownership flags.
  * Refuses cleanup while an allocation's outcome is uncertain. */
 nvx_gsp_rmapi_status_t nvx_gsp_rm_destroy_core_objects(
+    nvx_gsp_rpc_manager_t *manager, nvx_gsp_rm_core_objects_t *objects,
+    void *scratch, size_t scratch_size, void *response,
+    size_t response_capacity, uint32_t timeout_ms, uint32_t poll_interval_ms,
+    nvx_gsp_rmapi_delay_fn delay_ms, void *delay_context);
+
+/*
+ * Resume a timed-out/uncertain create operation using the same stable response
+ * buffer, then continue any remaining core-object allocations. The caller
+ * must preserve scratch and response storage for the lifetime of the handle.
+ */
+nvx_gsp_rmapi_status_t nvx_gsp_rm_resume_core_objects(
     nvx_gsp_rpc_manager_t *manager, nvx_gsp_rm_core_objects_t *objects,
     void *scratch, size_t scratch_size, void *response,
     size_t response_capacity, uint32_t timeout_ms, uint32_t poll_interval_ms,

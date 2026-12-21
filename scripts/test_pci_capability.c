@@ -235,6 +235,16 @@ int main(void)
     set_byte(0x34U, 0x50U);
     set_byte(0x50U, 0x05U);
     set_byte(0x51U, 0x00U);
+    set_word(0x52U, 0x0100U); /* 32-bit, per-vector mask. */
+    assert(pci_enable_msi(&device, 0x62U, 2U));
+    assert(pci_read_config32(&device, 0x54U) == 0xFEE02000U);
+    assert(pci_read_config16(&device, 0x58U) == 0x4062U);
+    assert(pci_read_config32(&device, 0x5CU) == 0U);
+
+    reset_config();
+    set_byte(0x34U, 0x50U);
+    set_byte(0x50U, 0x05U);
+    set_byte(0x51U, 0x00U);
     set_word(0x52U, 0x0000U); /* 32-bit, no per-vector mask. */
     assert(pci_enable_msi(&device, 0x60U, 0xFEU));
     assert(pci_read_config32(&device, 0x54U) == 0xFEEFE000U);

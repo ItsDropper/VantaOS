@@ -225,7 +225,7 @@ int main(void)
     assert(pci_read_config32(&device, 0x54U) == 0xFEE07000U);
     assert(pci_read_config32(&device, 0x58U) == 0U);
     assert(pci_read_config16(&device, 0x5CU) == 0x4051U);
-    assert(pci_read_config32(&device, 0x60U) == 0xFFFFFFFEU);
+    assert(pci_read_config32(&device, 0x60U) == 0U);
     assert((pci_read_config16(&device, 0x52U) & 0x0071U) == 0x0001U);
     assert(pci_disable_msi(&device));
     assert((pci_read_config16(&device, 0x52U) & 0x0001U) == 0U);

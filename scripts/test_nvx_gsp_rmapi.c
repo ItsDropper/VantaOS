@@ -281,7 +281,7 @@ int main(void)
     }
 
     {
-        nvx_gsp_rm_core_objects_t objects;
+        nvx_gsp_rm_core_objects_t objects={0};
         auto_complete=1;
         expected_function=NVX_GSP_RPC_FN_RM_ALLOC;
         assert(nvx_gsp_rm_create_core_objects(&manager,0x10U,0x20U,0x30U,
@@ -437,6 +437,15 @@ int main(void)
                    !pending.vaspace_created);
             assert(pending.operation[0].status==NVX_GSP_RMAPI_TIMEOUT);
             assert(pending.operation[0].remote_status==UINT32_MAX);
+            assert(nvx_gsp_rm_create_core_objects(&manager,0x71U,0x72U,0x73U,
+                0U,UINT64_C(1)<<40U,(UINT64_C(1)<<48U)-1U,scratch,
+                sizeof(scratch),response,sizeof(response),20U,1U,no_delay,NULL,
+                &pending)==NVX_GSP_RMAPI_BUSY);
+            assert(nvx_gsp_rm_destroy_core_objects(&manager,&pending,scratch,
+                sizeof(scratch),response,sizeof(response),20U,1U,no_delay,NULL)==
+                NVX_GSP_RMAPI_BUSY);
+            assert(pending.in_flight_stage==NVX_GSP_RM_CORE_CREATE_CLIENT&&
+                   pending.in_flight_operation.handle.valid);
             auto_complete=1;
             fake_state=NVX_GSP_RPC_COMPLETE;
             memset(response,0,sizeof(response));

@@ -1550,7 +1550,7 @@ int pci_enable_msi(const struct pci_device* device, uint8_t vector,
     int has_mask;
 
     if (!device || vector < 0x40U || vector > 0xDFU ||
-        vector == 0x80U || destination_apic_id > 0xFFU)
+        vector == 0x80U || destination_apic_id >= 0xFFU)
         return 0;
 
     if (!pci_find_capability(device, 0x05U, &msi_offset))

@@ -18,7 +18,7 @@
  * must validate magic, version, and size before using the structure.
  */
 #define VANTA_BOOT_INFO_MAGIC 0x56424F49U /* "VBOI" */
-#define VANTA_BOOT_INFO_VERSION 3U
+#define VANTA_BOOT_INFO_VERSION 4U
 #define VANTA_BOOT_INFO_MAX_MEMORY_REGIONS 256U
 
 #define VANTA_BOOT_FLAG_MEMORY_MAP_VALID      (1U << 0)
@@ -30,6 +30,15 @@
 #define VANTA_BOOT_FLAG_STORAGE_READ_ONLY    (1U << 5)
 /* Explicit UEFI LoadOptions request to enter the interactive recovery UI. */
 #define VANTA_BOOT_FLAG_RECOVERY_REQUESTED    (1U << 6)
+/* Firmware identified the partition containing the loaded EFI application. */
+#define VANTA_BOOT_FLAG_DEVICE_IDENTITY_VALID  (1U << 7)
+
+typedef enum vanta_boot_device_identity_scheme
+{
+    VANTA_BOOT_DEVICE_IDENTITY_NONE = 0,
+    VANTA_BOOT_DEVICE_IDENTITY_MBR = 1,
+    VANTA_BOOT_DEVICE_IDENTITY_GPT = 2
+} vanta_boot_device_identity_scheme_t;
 
 typedef enum vanta_boot_source
 {

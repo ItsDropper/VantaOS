@@ -6,6 +6,8 @@
  */
 
 #include "nvme.h"
+#include "apic.h"
+#include "device_irq.h"
 #include "block_device.h"
 #include "heap.h"
 #include "dma.h"
@@ -121,6 +123,18 @@ typedef struct {
     uint8_t io_phase;
     uint8_t initialized;
     uint8_t failed;
+    uint8_t io_queue_ready;
+    uint8_t irq_vector;
+    uint8_t irq_registered;
+    uint8_t msi_enabled;
+    uint8_t io_transfer_busy; /* single-flight gate; never acquired by the ISR */
+    uint8_t sync_waiter_active;
+    uint8_t sync_waiter_completed;
+    uint8_t sync_waiter_success;
+    uint16_t sync_waiter_command_id;
+    uint32_t sync_waiter_result;
+    uint64_t io_irq_count;
+    uint64_t io_completion_count;
 #ifdef VANTAOS_SELF_TEST
     uint8_t selftest_force_io_timeout;
 #endif

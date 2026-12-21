@@ -271,6 +271,11 @@ static void recovery_draw_logs(void)
 
 int recovery_environment_requested(const multiboot_info_t* mbd)
 {
+    const vanta_boot_info_t* boot_info = kernel_get_boot_info();
+    if (boot_info && boot_info->source == VANTA_BOOT_SOURCE_UEFI &&
+        (boot_info->flags & VANTA_BOOT_FLAG_RECOVERY_REQUESTED))
+        return 1;
+
     if (!mbd || (mbd->flags & (1U << 2)) == 0 || mbd->cmdline == 0)
         return 0;
 

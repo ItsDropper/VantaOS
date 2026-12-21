@@ -86,7 +86,7 @@ kernel-uefi.elf: $(UEFI_OBJECTS) build/uefi-linker.ld
 		-z max-page-size=0x1000 --no-warn-rwx-segments \
 		-T build/uefi-linker.ld -e uefi_kernel_entry $(UEFI_OBJECTS) -o $@
 
-$(UEFI_OBJDIR)/loader.o: boot/uefi/loader.c include/vanta_boot_info.h include/graphics_framebuffer.h
+$(UEFI_OBJDIR)/loader.o: boot/uefi/loader.c include/vanta_boot_info.h include/graphics_framebuffer.h include/vanta_uefi_options.h
 	@test -n "$(EFI_CRT)" -a -n "$(EFI_LDSCRIPT)" || (echo "gnu-efi is required (install gnu-efi)."; exit 1)
 	@mkdir -p $(@D)
 	$(CC) -Iinclude -I/usr/include/efi -I/usr/include/efi/x86_64 -I/usr/include/efi/protocol \

@@ -28,6 +28,8 @@
 #define VANTA_BOOT_FLAG_LEGACY_INFO_PRESENT   (1U << 4)
 /* UEFI live boots must not write to any detected block device. */
 #define VANTA_BOOT_FLAG_STORAGE_READ_ONLY    (1U << 5)
+/* Explicit UEFI LoadOptions request to enter the interactive recovery UI. */
+#define VANTA_BOOT_FLAG_RECOVERY_REQUESTED    (1U << 6)
 
 typedef enum vanta_boot_source
 {

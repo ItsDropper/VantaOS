@@ -1,0 +1,200 @@
+/*
+ * Copyright (c) 2026 ItsDropper
+ * This file is part of VantaOS and is licensed under the MIT License.
+ * See the LICENSE file in the project root for the full license text.
+ *
+ * Host regression for firmware-selected FAT32 boot-volume matching.
+ */
+#include "fat32.h"
+#include "block_device.h"
+#include "partition_scan.h"
+#include "vanta_boot_info.h"
+
+#include <assert.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define TEST_SECTORS 1024U
+#define TEST_SECTOR_SIZE 512U
+#define ESP_GUID \
+    { 0x28U, 0x73U, 0x2AU, 0xC1U, 0x1FU, 0xF8U, 0xD2U, 0x11U, \
+      0xBAU, 0x4BU, 0x00U, 0xA0U, 0xC9U, 0x3EU, 0xC9U, 0x3BU }
+
+static uint8_t images[2][TEST_SECTORS * TEST_SECTOR_SIZE];
+static block_device_t devices[2];
+static block_device_t *enumeration[2];
+static vanta_boot_info_t boot_info;
+
+const vanta_boot_info_t *kernel_get_boot_info(void)
+{
+    return &boot_info;
+}
+
+void serial_write(const char *text)
+{
+    (void)text;
+}
+
+uint32_t block_device_count(void)
+{
+    return 2U;
+}
+
+block_device_t *block_device_get(uint32_t index)
+{
+    return index < 2U ? enumeration[index] : NULL;
+}
+
+block_status_t block_device_read(block_device_t *device, uint64_t lba,
+                                 uint32_t count, void *buffer)
+{
+    if (!device || !buffer || count == 0U || lba >= TEST_SECTORS ||
+        (uint64_t)count > TEST_SECTORS - lba)
+        return BLOCK_STATUS_INVALID;
+    unsigned index = device == &devices[0] ? 0U :
+                     device == &devices[1] ? 1U : 2U;
+    if (index >= 2U)
+        return BLOCK_STATUS_INVALID;
+    memcpy(buffer, &images[index][(size_t)lba * TEST_SECTOR_SIZE],
+           (size_t)count * TEST_SECTOR_SIZE);
+    return BLOCK_STATUS_OK;
+}
+
+block_status_t block_device_write(block_device_t *device, uint64_t lba,
+                                  uint32_t count, const void *buffer)
+{
+    (void)device;
+    (void)lba;
+    (void)count;
+    (void)buffer;
+    return BLOCK_STATUS_READ_ONLY;
+}
+
+block_status_t block_device_flush(block_device_t *device)
+{
+    (void)device;
+    return BLOCK_STATUS_OK;
+}
+
+int partition_device_has_table(const block_device_t *device)
+{
+    (void)device;
+    return 0;
+}
+
+static void put16(uint8_t *bytes, uint16_t value)
+{
+    bytes[0] = (uint8_t)value;
+    bytes[1] = (uint8_t)(value >> 8U);
+}
+
+static void put32(uint8_t *bytes, uint32_t value)
+{
+    bytes[0] = (uint8_t)value;
+    bytes[1] = (uint8_t)(value >> 8U);
+    bytes[2] = (uint8_t)(value >> 16U);
+    bytes[3] = (uint8_t)(value >> 24U);
+}
+
+static void make_volume(unsigned index, uint32_t root_cluster)
+{
+    memset(images[index], 0, sizeof(images[index]));
+    uint8_t *boot = images[index];
+    put16(boot + 11U, TEST_SECTOR_SIZE);
+    boot[13U] = 1U;
+    put16(boot + 14U, 1U);
+    boot[16U] = 1U;
+    put32(boot + 32U, TEST_SECTORS);
+    put32(boot + 36U, 8U);
+    put32(boot + 44U, root_cluster);
+    boot[510U] = 0x55U;
+    boot[511U] = 0xAAU;
+}
+
+static void initialize_devices(void)
+{
+    static const uint8_t esp_guid[16] = ESP_GUID;
+    memset(devices, 0, sizeof(devices));
+    memset(&boot_info, 0, sizeof(boot_info));
+    make_volume(0U, 2U);
+    make_volume(1U, 3U);
+
+    for (unsigned i = 0U; i < 2U; ++i)
+    {
+        devices[i].sector_count = TEST_SECTORS;
+        devices[i].sector_size = TEST_SECTOR_SIZE;
+        devices[i].flags = BLOCK_DEVICE_PARTITION;
+        devices[i].partition_scheme = PARTITION_SCHEME_GPT;
+        devices[i].partition_start_lba = 40U + i * 200U;
+        devices[i].partition_size_lba = TEST_SECTORS;
+        if (i == 0U)
+            memcpy(devices[i].partition_type_guid, esp_guid, 16U);
+        else
+            memset(devices[i].partition_type_guid, 0xAA, 16U);
+        for (unsigned j = 0U; j < 16U; ++j)
+            devices[i].partition_unique_guid[j] =
+                (uint8_t)((i == 0U ? 0xA0U : 0xB0U) + j);
+    }
+    enumeration[0] = &devices[0];
+    enumeration[1] = &devices[1];
+    boot_info.magic = VANTA_BOOT_INFO_MAGIC;
+    boot_info.struct_size = sizeof(boot_info);
+    boot_info.version = VANTA_BOOT_INFO_VERSION;
+    boot_info.source = VANTA_BOOT_SOURCE_UEFI;
+    boot_info.flags = VANTA_BOOT_FLAG_DEVICE_IDENTITY_VALID;
+    boot_info.boot_device_identity_scheme = VANTA_BOOT_DEVICE_IDENTITY_GPT;
+    boot_info.boot_device_partition_start_lba = 40U;
+    boot_info.boot_device_partition_size_lba = TEST_SECTORS;
+    for (unsigned i = 0U; i < 16U; ++i)
+        boot_info.boot_device_signature[i] = (uint8_t)(0xA0U + i);
+}
+
+int main(void)
+{
+    initialize_devices();
+
+    /* The explicitly identified ESP is selected even though fallback policy
+       normally excludes ESPs; the other valid volume must not win by order. */
+    fat32_initialize();
+    assert(fat32_is_mounted());
+    assert(fat32_root_cluster() == 2U);
+
+    /* Reordering block-device enumeration must not change the selected volume. */
+    enumeration[0] = &devices[1];
+    enumeration[1] = &devices[0];
+    fat32_initialize();
+    assert(fat32_is_mounted());
+    assert(fat32_root_cluster() == 2U);
+
+    /* A stale identity must fail closed instead of falling back to another
+       valid FAT32 volume. */
+    boot_info.boot_device_partition_start_lba = 900U;
+    fat32_initialize();
+    assert(!fat32_is_mounted());
+
+    /* MBR identity uses the disk signature plus partition start/size. */
+    initialize_devices();
+    devices[0].partition_scheme = PARTITION_SCHEME_MBR;
+    devices[0].partition_start_lba = 40U;
+    devices[0].partition_size_lba = TEST_SECTORS;
+    devices[0].partition_mbr_disk_signature[0] = 0x12U;
+    devices[0].partition_mbr_disk_signature[1] = 0x34U;
+    devices[0].partition_mbr_disk_signature[2] = 0x56U;
+    devices[0].partition_mbr_disk_signature[3] = 0x78U;
+    boot_info.boot_device_identity_scheme = VANTA_BOOT_DEVICE_IDENTITY_MBR;
+    boot_info.boot_device_signature[0] = 0x12U;
+    boot_info.boot_device_signature[1] = 0x34U;
+    boot_info.boot_device_signature[2] = 0x56U;
+    boot_info.boot_device_signature[3] = 0x78U;
+    fat32_initialize();
+    assert(fat32_is_mounted());
+    assert(fat32_root_cluster() == 2U);
+
+    /* A wrong MBR disk signature must not match the same start/size. */
+    devices[0].partition_mbr_disk_signature[3] ^= 0x01U;
+    fat32_initialize();
+    assert(!fat32_is_mounted());
+
+    return 0;
+}

@@ -584,19 +584,19 @@ void fat32_initialize(void)
                 continue;
             if (selected)
             {
-                serial_write("VANTAOS_FAT32_BOOT_IDENTITY_AMBIGUOUS\\n");
+                serial_write("VANTAOS_FAT32_BOOT_IDENTITY_AMBIGUOUS\n");
                 return;
             }
             selected = candidate;
         }
         if (!selected)
         {
-            serial_write("VANTAOS_FAT32_BOOT_IDENTITY_NOT_FOUND\\n");
+            serial_write("VANTAOS_FAT32_BOOT_IDENTITY_NOT_FOUND\n");
             return;
         }
         if (selected->sector_size != 512U || selected->sector_count == 0U)
         {
-            serial_write("VANTAOS_FAT32_BOOT_IDENTITY_INVALID\\n");
+            serial_write("VANTAOS_FAT32_BOOT_IDENTITY_INVALID\n");
             return;
         }
         active_device = selected;
@@ -604,11 +604,11 @@ void fat32_initialize(void)
         {
             active_device = 0;
             mounted = 0;
-            serial_write("VANTAOS_FAT32_BOOT_VOLUME_MOUNT_FAIL\\n");
+            serial_write("VANTAOS_FAT32_BOOT_VOLUME_MOUNT_FAIL\n");
             return;
         }
 #ifdef VANTAOS_SELF_TEST
-        serial_write("VANTAOS_FAT32_BOOT_VOLUME_SELECTED_OK\\n");
+        serial_write("VANTAOS_FAT32_BOOT_VOLUME_SELECTED_OK\n");
 #endif
         return;
     }

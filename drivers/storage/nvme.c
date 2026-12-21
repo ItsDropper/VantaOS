@@ -1387,6 +1387,10 @@ static int nvme_run_io_selftest(void)
         test_namespace ? test_namespace->controller : 0;
     uint64_t direct_before = test_controller ?
         test_controller->direct_dma_commands : 0U;
+    uint64_t irq_before = test_controller ? test_controller->io_irq_count : 0U;
+    uint64_t irq_completion_before = test_controller ?
+        test_controller->io_irq_completion_count : 0U;
+    int msi_expected = test_controller && test_controller->msi_enabled;
     if (device->sector_count <= test_lba + test_sectors) {
         kfree(test_memory);
         serial_write("VANTAOS_NVME_IO_SELFTEST_FAIL\n");
@@ -1441,6 +1445,19 @@ static int nvme_run_io_selftest(void)
     else {
         serial_write("VANTAOS_NVME_QUEUE_RECOVERY_SELFTEST_FAIL\n");
         ok = 0;
+    }
+
+    if(msi_expected) {
+        if(!test_controller->msi_enabled||
+           test_controller->io_irq_count<=irq_before||
+           test_controller->io_irq_completion_count<=irq_completion_before) {
+            serial_write("VANTAOS_NVME_MSI_COMPLETION_FAIL\n");
+            ok=0;
+        } else {
+            serial_write("VANTAOS_NVME_MSI_COMPLETION_OK\n");
+        }
+    } else {
+        serial_write("VANTAOS_NVME_MSI_POLL_FALLBACK\n");
     }
 
     kfree(test_memory);

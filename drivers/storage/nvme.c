@@ -134,6 +134,7 @@ typedef struct {
     uint16_t sync_waiter_command_id;
     uint32_t sync_waiter_result;
     uint64_t io_irq_count;
+    uint64_t io_irq_completion_count;
     uint64_t io_completion_count;
 #ifdef VANTAOS_SELF_TEST
     uint8_t selftest_force_io_timeout;
@@ -437,7 +438,10 @@ static void nvme_irq_handler(uint8_t vector,void* context)
      */
     if(!spinlock_try_lock_irqsave(&c->io_lock,&flags))
         return;
-    (void)nvme_drain_io_completions_locked(c);
+    uint32_t processed=nvme_drain_io_completions_locked(c);
+    if(processed)
+        __atomic_add_fetch(&c->io_irq_completion_count,processed,
+                           __ATOMIC_RELAXED);
     spinlock_unlock_irqrestore(&c->io_lock,flags);
 }
 

@@ -88,6 +88,13 @@ int main(void)
     checksum(rsdp, 20U, 8U);
     checksum(rsdp, 36U, 32U);
 
+    /* Extended RSDP data beyond the fixed v2 prefix remains checksum-covered. */
+    *(uint32_t*)(rsdp + 20U) = 40U;
+    checksum(rsdp, 40U, 32U);
+    assert(acpi_discover_tables(&info));
+    *(uint32_t*)(rsdp + 20U) = 36U;
+    checksum(rsdp, 36U, 32U);
+
     /* A valid XSDT remains preferred even when the legacy root is damaged. */
     rsdt[9U] ^= 1U;
     assert(acpi_discover_tables(&info));
@@ -121,6 +128,13 @@ int main(void)
     checksum(rsdp, 36U, 32U);
     assert(acpi_discover_tables(&info));
     memcpy(xsdt, "XSDT", 4U);
+    checksum(xsdt, 60U, 9U);
+
+    /* A checksummed XSDT with a partial 64-bit entry is rejected. */
+    *(uint32_t*)(xsdt + 4U) = 59U;
+    checksum(xsdt, 59U, 9U);
+    assert(acpi_discover_tables(&info));
+    *(uint32_t*)(xsdt + 4U) = 60U;
     checksum(xsdt, 60U, 9U);
 
     /* Neither root being valid must fail closed instead of returning partial data. */

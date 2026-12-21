@@ -157,5 +157,20 @@ int main(void)
     /* A third EBR record is reserved, not an ignorable hidden partition. */
     mbr_entry(ebr, 2U, 0x0CU, 20U, 10U);
     assert(partition_scan(memread,&d,d.sectors,out,PARTITION_SCAN_MAX,&n)==PARTITION_SCAN_BAD_TABLE);
+    wipe(&d);
+    d.data[510] = 0x55U; d.data[511] = 0xAAU;
+    mbr_entry(d.data, 0U, 0x0FU, 100U, 500U);
+    ebr = d.data + 100U * SS;
+    ebr[510] = 0x55U; ebr[511] = 0xAAU;
+    mbr_entry(ebr, 0U, 0x0FU, 1U, 10U);
+    assert(partition_scan(memread,&d,d.sectors,out,PARTITION_SCAN_MAX,&n)==PARTITION_SCAN_BAD_TABLE);
+    wipe(&d);
+    d.data[510] = 0x55U; d.data[511] = 0xAAU;
+    mbr_entry(d.data, 0U, 0x0FU, 100U, 500U);
+    ebr = d.data + 100U * SS;
+    ebr[510] = 0x55U; ebr[511] = 0xAAU;
+    mbr_entry(ebr, 0U, 0x0CU, 1U, 10U);
+    ebr[MBR_OFF + 16U] = 1U; /* Nonzero reserved/status byte in an empty link. */
+    assert(partition_scan(memread,&d,d.sectors,out,PARTITION_SCAN_MAX,&n)==PARTITION_SCAN_BAD_TABLE);
     free(d.data);return 0;
 }

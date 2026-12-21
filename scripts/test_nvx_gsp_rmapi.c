@@ -426,6 +426,7 @@ int main(void)
             nvx_gsp_rm_core_objects_t pending={0};
             auto_complete=0;
             fake_state=NVX_GSP_RPC_PENDING;
+            expected_function=NVX_GSP_RPC_FN_RM_ALLOC;
             assert(nvx_gsp_rm_create_core_objects(&manager,0x71U,0x72U,0x73U,
                 0U,UINT64_C(1)<<40U,(UINT64_C(1)<<48U)-1U,scratch,
                 sizeof(scratch),response,sizeof(response),2U,1U,no_delay,NULL,

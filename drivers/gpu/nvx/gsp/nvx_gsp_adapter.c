@@ -266,6 +266,16 @@ int nvx_gsp_adapter_start(const nvx_bringup_io_t *io, const char *firmware_versi
         say(io, "nvx gsp: a session already owns the device; run 'nvx gsp stop' first.\n");
         return 1;
     }
+    if(rm_objects_active()) {
+        say(io, "nvx gsp: previous RM object state is still retained; refusing a new session.\\n");
+        return 1;
+    }
+    g_core_objects=(nvx_gsp_rm_core_objects_t){0};
+    memset(g_rm_scratch,0,sizeof(g_rm_scratch));
+    memset(g_rm_response,0,sizeof(g_rm_response));
+    g_rm_create_status=NVX_GSP_RMAPI_OK;
+    g_rm_destroy_status=NVX_GSP_RMAPI_OK;
+    g_rm_independent_rpc_validated=0U;
     memset(&g_progress, 0, sizeof(g_progress));
     copy_text(g_progress.firmware_version, sizeof(g_progress.firmware_version),
               firmware_version);
@@ -377,13 +387,18 @@ int nvx_gsp_adapter_stop(const nvx_bringup_io_t *io)
         say(io, "nvx gsp: no session to stop.\n");
         return 1;
     }
+    g_progress.stop_attempted=1U;
+    if(rm_objects_active()&&nvx_gsp_adapter_destroy_core_objects()!=0) {
+        g_progress.stop_ok=0U;
+        say(io, "nvx gsp: RM object release is not complete; session and DMA remain owned.\\n");
+        return 1;
+    }
     memset(&g_quiesce, 0, sizeof(g_quiesce));
     g_quiesce.delay_ms = adapter_delay;
     g_quiesce.timeout_ms = ADAPTER_TIMEOUT_MS;
     g_quiesce.poll_interval_ms = ADAPTER_POLL_MS;
 
     status = nvx_gsp_platform_shutdown(&g_session, nvx_gsp_ga10x_quiesce, &g_quiesce);
-    g_progress.stop_attempted = 1U;
     g_progress.shutdown_status = (uint32_t)status;
     g_progress.quiesce_gsp = g_quiesce.gsp;
     g_progress.quiesce_sec2 = g_quiesce.sec2;

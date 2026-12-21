@@ -3,7 +3,7 @@
  * This file is part of VantaOS and is licensed under the MIT License.
  * See the LICENSE file in the project root for the full license text.
  *
- * Host regression for firmware-selected FAT32 boot-volume matching.
+ * Host regression for firmware-selected FAT32 boot-disk and data-volume policy.
  */
 #include "fat32.h"
 #include "block_device.h"
@@ -12,7 +12,6 @@
 
 #include <assert.h>
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 
 #define TEST_SECTORS 1024U
@@ -24,6 +23,7 @@
 static uint8_t images[2][TEST_SECTORS * TEST_SECTOR_SIZE];
 static block_device_t devices[2];
 static block_device_t *enumeration[2];
+static device_t test_parent_disk;
 static vanta_boot_info_t boot_info;
 
 const vanta_boot_info_t *kernel_get_boot_info(void)
@@ -116,6 +116,7 @@ static void initialize_devices(void)
 {
     static const uint8_t esp_guid[16] = ESP_GUID;
     memset(devices, 0, sizeof(devices));
+    memset(&test_parent_disk, 0, sizeof(test_parent_disk));
     memset(&boot_info, 0, sizeof(boot_info));
     make_volume(0U, 2U);
     make_volume(1U, 3U);
@@ -124,8 +125,8 @@ static void initialize_devices(void)
     {
         devices[i].sector_count = TEST_SECTORS;
         devices[i].sector_size = TEST_SECTOR_SIZE;
-        devices[i].flags = BLOCK_DEVICE_PARTITION |
-            (i == 0U ? BLOCK_DEVICE_READ_ONLY : 0U);
+        devices[i].flags = BLOCK_DEVICE_PARTITION;
+        devices[i].parent_device = &test_parent_disk;
         devices[i].partition_scheme = PARTITION_SCHEME_GPT;
         devices[i].partition_start_lba = 40U + i * 200U;
         devices[i].partition_size_lba = TEST_SECTORS;
@@ -155,27 +156,24 @@ int main(void)
 {
     initialize_devices();
 
-    /* The explicitly identified ESP is selected even though fallback policy
-       normally excludes ESPs; the other valid volume must not win by order. */
+    /* Firmware identifies the ESP, but installed system data lives on its
+       non-ESP sibling. The data partition must win regardless of enumeration. */
     fat32_initialize();
     assert(fat32_is_mounted());
-    assert(fat32_root_cluster() == 2U);
-    assert((devices[0].flags & BLOCK_DEVICE_READ_ONLY) != 0U);
+    assert(fat32_root_cluster() == 3U);
 
-    /* Reordering block-device enumeration must not change the selected volume. */
     enumeration[0] = &devices[1];
     enumeration[1] = &devices[0];
     fat32_initialize();
     assert(fat32_is_mounted());
-    assert(fat32_root_cluster() == 2U);
+    assert(fat32_root_cluster() == 3U);
 
-    /* A stale identity must fail closed instead of falling back to another
-       valid FAT32 volume. */
+    /* A stale identity must not fall back to another disk or partition. */
     boot_info.boot_device_partition_start_lba = 900U;
     fat32_initialize();
     assert(!fat32_is_mounted());
 
-    /* Cloned GPT identities on two disks are ambiguous and must fail closed. */
+    /* Cloned GPT identities are ambiguous and must fail closed. */
     initialize_devices();
     memcpy(devices[1].partition_unique_guid,
            devices[0].partition_unique_guid, 16U);
@@ -184,16 +182,19 @@ int main(void)
     fat32_initialize();
     assert(!fat32_is_mounted());
 
-    /* MBR identity uses the disk signature plus partition start/size. */
+    /* MBR uses disk signature + extent to identify the ESP, then its
+       non-ESP sibling is selected as the installed data volume. */
     initialize_devices();
-    devices[0].partition_scheme = PARTITION_SCHEME_MBR;
+    for (unsigned i = 0U; i < 2U; ++i)
+    {
+        devices[i].partition_scheme = PARTITION_SCHEME_MBR;
+        devices[i].partition_mbr_disk_signature[0] = 0x12U;
+        devices[i].partition_mbr_disk_signature[1] = 0x34U;
+        devices[i].partition_mbr_disk_signature[2] = 0x56U;
+        devices[i].partition_mbr_disk_signature[3] = 0x78U;
+    }
     devices[0].partition_type = 0xEFU;
-    devices[0].partition_start_lba = 40U;
-    devices[0].partition_size_lba = TEST_SECTORS;
-    devices[0].partition_mbr_disk_signature[0] = 0x12U;
-    devices[0].partition_mbr_disk_signature[1] = 0x34U;
-    devices[0].partition_mbr_disk_signature[2] = 0x56U;
-    devices[0].partition_mbr_disk_signature[3] = 0x78U;
+    devices[1].partition_type = 0x07U;
     boot_info.boot_device_identity_scheme = VANTA_BOOT_DEVICE_IDENTITY_MBR;
     boot_info.boot_device_signature[0] = 0x12U;
     boot_info.boot_device_signature[1] = 0x34U;
@@ -201,10 +202,27 @@ int main(void)
     boot_info.boot_device_signature[3] = 0x78U;
     fat32_initialize();
     assert(fat32_is_mounted());
-    assert(fat32_root_cluster() == 2U);
+    assert(fat32_root_cluster() == 3U);
 
     /* A wrong MBR disk signature must not match the same start/size. */
     devices[0].partition_mbr_disk_signature[3] ^= 0x01U;
+    fat32_initialize();
+    assert(!fat32_is_mounted());
+
+    /* A live read-only image with only an ESP may use that ESP as fallback. */
+    initialize_devices();
+    memset(images[1], 0, sizeof(images[1]));
+    devices[0].flags |= BLOCK_DEVICE_READ_ONLY;
+    devices[1].flags |= BLOCK_DEVICE_READ_ONLY;
+    boot_info.flags |= VANTA_BOOT_FLAG_STORAGE_READ_ONLY;
+    fat32_initialize();
+    assert(fat32_is_mounted());
+    assert(fat32_root_cluster() == 2U);
+    assert((devices[0].flags & BLOCK_DEVICE_READ_ONLY) != 0U);
+
+    /* The same missing data volume is not acceptable for an installed,
+       writable system. */
+    boot_info.flags &= ~VANTA_BOOT_FLAG_STORAGE_READ_ONLY;
     fat32_initialize();
     assert(!fat32_is_mounted());
 

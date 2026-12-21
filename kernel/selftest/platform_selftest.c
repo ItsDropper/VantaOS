@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include "cpu_local.h"
 #include "paging.h"
+#include "heap.h"
 #include "pmm.h"
 #include "serial.h"
 #include "spinlock.h"
@@ -84,6 +85,46 @@ static void kernel_mapping_probe(void)
     serial_write(ok ?
         "VANTAOS_KERNEL_MAPPING_GUARDS_OK\n" :
         "VANTAOS_KERNEL_MAPPING_GUARDS_FAIL\n");
+}
+
+
+/*
+ * The kernel heap is shared by every address space. Force kmalloc to grow it
+ * while a non-kernel CR3 is active; this used to fail because paging_map_page
+ * incorrectly required the kernel address space to be current.
+ */
+static void heap_growth_user_cr3_probe(void)
+{
+    paging_address_space_t* space=paging_create_address_space();
+    if(!space) {
+        serial_write("VANTAOS_HEAP_GROWTH_USER_CR3_FAIL\\n");
+        return;
+    }
+    const size_t before=heap_get_total_size();
+    const size_t largest=heap_get_largest_free_block();
+    const size_t request=largest+HEAP_ALIGNMENT;
+    const size_t heap_window_size=2U*1024U*1024U;
+    if(before+request+2U*PAGE_SIZE>heap_window_size) {
+        (void)paging_destroy_address_space(space);
+        serial_write("VANTAOS_HEAP_GROWTH_USER_CR3_SKIPPED\\n");
+        return;
+    }
+
+    int switched=paging_switch_address_space(space);
+    void* allocation=switched?kmalloc(request):NULL;
+    const size_t after=heap_get_total_size();
+    const int new_page_mapped=after>before&&
+        paging_get_physical(HEAP_VIRTUAL_BASE+before)!=0U;
+    if(allocation)
+        kfree(allocation);
+    int restored=paging_switch_address_space(
+        paging_get_kernel_address_space());
+    int destroyed=restored&&paging_destroy_address_space(space);
+    const int ok=switched&&allocation&&after>before&&new_page_mapped&&
+        restored&&destroyed;
+    serial_write(ok?
+        "VANTAOS_HEAP_GROWTH_USER_CR3_OK\\n":
+        "VANTAOS_HEAP_GROWTH_USER_CR3_FAIL\\n");
 }
 
 static void unpublished_image_cleanup_probe(void)
@@ -308,6 +349,7 @@ void kernel_platform_selftest(void)
     spinlock_primitive_probe();
     high_memory_allocator_probe();
     kernel_mapping_probe();
+    heap_growth_user_cr3_probe();
     int tlb_shootdown_ok = paging_tlb_shootdown(
         paging_get_kernel_address_space(), (uintptr_t)0xC0000000ULL);
     serial_write(tlb_shootdown_ok ?

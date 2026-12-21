@@ -200,6 +200,7 @@ on:
       - "include/nvx_gsp_ce.h"
       - "include/nvx_gsp_gpfifo.h"
       - "scripts/test_nvx_gsp_rmapi.c"
+      - "drivers/gpu/nvx/gsp/nvx_gsp_rmapi.c"
       - "include/nvx_gsp_static_info.h"
       - "include/nvx_gsp_rmapi.h"
       - "scripts/test_nvx_gsp_system_info.c"

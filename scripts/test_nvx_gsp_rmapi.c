@@ -20,13 +20,13 @@ static int auto_complete;
 static nvx_gsp_rpc_status_t fake_state=NVX_GSP_RPC_PENDING;
 static void *fake_response;
 static size_t fake_response_capacity,fake_response_size;
-static size_t history_size[32];
+static size_t history_size[64];
 static unsigned fail_submission;
 static unsigned fail_submission_2;
 static unsigned pending_submission;
 static uint32_t injected_remote_status;
 static uint32_t injected_remote_status_2;
-static uint8_t history[32][4096];
+static uint8_t history[64][4096];
 
 nvx_gsp_rpc_status_t nvx_gsp_rpc_pump(
     nvx_gsp_rpc_manager_t *manager,void *scratch,size_t scratch_size,
@@ -77,7 +77,7 @@ nvx_gsp_rpc_status_t nvx_gsp_rpc_submit(
     assert(response_function==request_function);
     assert(payload_size<=sizeof(captured));
     memcpy(captured,payload,payload_size);captured_size=payload_size;
-    if(submissions<32U){history_size[submissions]=payload_size;
+    if(submissions<64U){history_size[submissions]=payload_size;
         memcpy(history[submissions],payload,payload_size);}
     submissions++;
     fake_response=response;fake_response_capacity=response_capacity;

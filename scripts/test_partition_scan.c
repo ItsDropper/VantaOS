@@ -65,6 +65,12 @@ int main(void)
     gpt_image(&d);
     assert(partition_scan(memread,&d,d.sectors,out,PARTITION_SCAN_MAX,&n)==PARTITION_SCAN_OK);
     assert(n==2U&&out[0].start_lba==40U&&out[1].start_lba==100U&&out[0].scheme==PARTITION_SCHEME_GPT);
+    /* The GPT type GUID and unique partition GUID must remain distinct. */
+    assert(out[0].type_guid[0] == 0x28U && out[0].type_guid[1] == 0x73U);
+    assert(out[0].unique_guid[0] == 1U && out[0].unique_guid[1] == 0U);
+    assert(out[1].unique_guid[0] == 2U && out[1].unique_guid[1] == 0U);
+    for (unsigned i = 0U; i < 16U; ++i)
+        assert(out[0].unique_guid[i] != out[1].unique_guid[i] || i != 0U);
     out[0].start_lba = 0x12345678U;
     d.data[SS+16U]^=1U;
     assert(partition_scan(memread,&d,d.sectors,out,PARTITION_SCAN_MAX,&n)==PARTITION_SCAN_BAD_TABLE);

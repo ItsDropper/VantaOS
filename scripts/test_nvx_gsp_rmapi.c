@@ -23,6 +23,7 @@ static size_t fake_response_capacity,fake_response_size;
 static size_t history_size[32];
 static unsigned fail_submission;
 static unsigned fail_submission_2;
+static unsigned pending_submission;
 static uint32_t injected_remote_status;
 static uint32_t injected_remote_status_2;
 static uint8_t history[32][4096];
@@ -97,7 +98,8 @@ nvx_gsp_rpc_status_t nvx_gsp_rpc_submit(
             }
         }
     }
-    fake_state=auto_complete?NVX_GSP_RPC_COMPLETE:NVX_GSP_RPC_PENDING;
+    fake_state=(submissions==pending_submission)?NVX_GSP_RPC_PENDING:
+        (auto_complete?NVX_GSP_RPC_COMPLETE:NVX_GSP_RPC_PENDING);
     *out_handle=(nvx_gsp_rpc_handle_t){.generation=7U,.slot=2U,.valid=1U};
     return NVX_GSP_RPC_OK;
 }
@@ -494,6 +496,37 @@ int main(void)
                    le32(history[before+1U]+8U)==0x72U);
             assert(le32(history[before+2U]+4U)==0U&&
                    le32(history[before+2U]+8U)==0x71U);
+        }
+        /* Rollback timeout keeps the root client and its free handle for resume. */
+        {
+            unsigned before=submissions;
+            nvx_gsp_rm_core_objects_t failed={0};
+            auto_complete=1;
+            fake_state=NVX_GSP_RPC_COMPLETE;
+            expected_function=NVX_GSP_RPC_FN_RM_ALLOC;
+            fail_submission=before+2U; /* device allocation gets a definitive RM error */
+            injected_remote_status=0x17U;
+            pending_submission=before+3U; /* rollback root-client free times out */
+            assert(nvx_gsp_rm_create_core_objects(&manager,0x81U,0x82U,0x83U,
+                0U,UINT64_C(1)<<40U,(UINT64_C(1)<<48U)-1U,scratch,
+                sizeof(scratch),response,sizeof(response),2U,1U,no_delay,NULL,
+                &failed)==NVX_GSP_RMAPI_CLEANUP_FAILED);
+            assert(failed.client_created&&!failed.device_created&&
+                   !failed.vaspace_created);
+            assert(failed.in_flight_stage==NVX_GSP_RM_CORE_FREE_CLIENT);
+            assert(failed.in_flight_operation.handle.valid);
+            assert(submissions==before+3U);
+            fail_submission=0U;
+            injected_remote_status=0U;
+            pending_submission=0U;
+            expected_function=NVX_GSP_RPC_FN_FREE;
+            fake_state=NVX_GSP_RPC_COMPLETE;
+            memset(response,0,sizeof(response));
+            assert(nvx_gsp_rm_destroy_core_objects(&manager,&failed,scratch,
+                sizeof(scratch),response,sizeof(response),20U,1U,no_delay,NULL)==
+                NVX_GSP_RMAPI_OK);
+            assert(!failed.client_created&&!failed.device_created&&
+                   !failed.vaspace_created&&failed.in_flight_stage==0U);
         }
         auto_complete=0;
     }

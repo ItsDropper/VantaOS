@@ -349,6 +349,167 @@ static int wait_completion(nvme_controller_t* c, int admin,
     return 0;
 }
 
+
+/*
+ * Drain the shared I/O completion queue. The caller holds io_lock; this routine
+ * is used by both the hard-IRQ path and the bounded polling fallback.
+ */
+static uint32_t nvme_drain_io_completions_locked(nvme_controller_t* c)
+{
+    volatile nvme_completion_t* queue;
+    uint32_t processed=0U;
+    if(!c||!c->io_queue_ready||!c->io_completion.virtual_address)
+        return 0U;
+    queue=(volatile nvme_completion_t*)c->io_completion.virtual_address;
+    for(;;) {
+        nvme_completion_t completion;
+        uint16_t status_phase=queue[c->io_head].status_phase;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if((status_phase&1U)!=c->io_phase)
+            break;
+        completion.result=queue[c->io_head].result;
+        completion.reserved=queue[c->io_head].reserved;
+        completion.submission_head=queue[c->io_head].submission_head;
+        completion.submission_id=queue[c->io_head].submission_id;
+        completion.command_id=queue[c->io_head].command_id;
+        completion.status_phase=status_phase;
+
+        nvme_io_slot_t* found=0;
+        for(uint32_t i=0U;i<NVME_IO_SLOTS;i++) {
+            nvme_io_slot_t* candidate=&c->io_slots[i];
+            if(candidate->active&&
+               !__atomic_load_n(&candidate->completed,__ATOMIC_ACQUIRE)&&
+               candidate->command_id==completion.command_id) {
+                found=candidate;
+                break;
+            }
+        }
+        const uint16_t status=(uint16_t)(completion.status_phase>>1U);
+        if(found) {
+            __atomic_store_n(&found->success,(uint8_t)(status==0U),
+                             __ATOMIC_RELAXED);
+            __atomic_store_n(&found->completed,1U,__ATOMIC_RELEASE);
+        } else if(c->sync_waiter_active&&
+                  c->sync_waiter_command_id==completion.command_id) {
+            __atomic_store_n(&c->sync_waiter_result,completion.result,
+                             __ATOMIC_RELAXED);
+            __atomic_store_n(&c->sync_waiter_success,
+                             (uint8_t)(status==0U),__ATOMIC_RELAXED);
+            __atomic_store_n(&c->sync_waiter_completed,1U,__ATOMIC_RELEASE);
+        } else {
+            __atomic_store_n(&c->failed,1U,__ATOMIC_RELEASE);
+            break;
+        }
+
+        c->io_head=(uint16_t)((c->io_head+1U)%c->queue_depth);
+        if(c->io_head==0U)c->io_phase^=1U;
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        *c->io_completion_doorbell=c->io_head;
+        ++processed;
+    }
+    if(processed)
+        __atomic_add_fetch(&c->io_completion_count,processed,__ATOMIC_RELAXED);
+    return processed;
+}
+
+static uint32_t nvme_drain_io_completions(nvme_controller_t* c)
+{
+    uint64_t flags;
+    uint32_t processed;
+    if(!c)return 0U;
+    flags=spinlock_lock_irqsave(&c->io_lock);
+    processed=nvme_drain_io_completions_locked(c);
+    spinlock_unlock_irqrestore(&c->io_lock,flags);
+    return processed;
+}
+
+static void nvme_irq_handler(uint8_t vector,void* context)
+{
+    nvme_controller_t* c=(nvme_controller_t*)context;
+    uint64_t flags;
+    (void)vector;
+    if(!c||!c->initialized||!c->io_queue_ready||!c->msi_enabled)
+        return;
+    /*
+     * Never spin in hard-IRQ context. If submission/recovery briefly owns the
+     * queue lock, the process-side timeout/timer path drains the same CQ later.
+     */
+    if(!spinlock_try_lock_irqsave(&c->io_lock,&flags))
+        return;
+    (void)nvme_drain_io_completions_locked(c);
+    __atomic_add_fetch(&c->io_irq_count,1U,__ATOMIC_RELAXED);
+    spinlock_unlock_irqrestore(&c->io_lock,flags);
+}
+
+static int nvme_configure_irq(nvme_controller_t* c)
+{
+    uint8_t vector=0U;
+    if(!c||!c->pci_device)
+        return 0;
+    if(!c->irq_registered) {
+        if(!device_irq_vector_claim(&vector))
+            return 0;
+        if(!device_irq_vector_register(vector,nvme_irq_handler,c)) {
+            (void)device_irq_vector_release(vector);
+            return 0;
+        }
+        c->irq_vector=vector;
+        c->irq_registered=1U;
+    }
+    if(!pci_enable_msi(c->pci_device,c->irq_vector,apic_get_bsp_id())) {
+        c->msi_enabled=0U;
+        if(device_irq_vector_release(c->irq_vector))
+            c->irq_registered=0U;
+        return 0;
+    }
+    c->msi_enabled=1U;
+    serial_write("VANTAOS_NVME_MSI_ENABLED\\n");
+    return 1;
+}
+
+static int nvme_disable_irq(nvme_controller_t* c)
+{
+    if(!c)return 0;
+    if(c->msi_enabled) {
+        if(!pci_disable_msi(c->pci_device))
+            return 0;
+        c->msi_enabled=0U;
+    }
+    return 1;
+}
+
+/* Call only after CSTS.RDY=0 proves the controller can no longer DMA or IRQ. */
+static int nvme_release_irq(nvme_controller_t* c)
+{
+    if(!c||!nvme_disable_irq(c))
+        return 0;
+    if(c->irq_registered) {
+        if(!device_irq_vector_release(c->irq_vector))
+            return 0;
+        c->irq_registered=0U;
+    }
+    return 1;
+}
+
+static void nvme_transfer_lock(nvme_controller_t* c)
+{
+    for(;;) {
+        if(!__atomic_exchange_n(&c->io_transfer_busy,1U,__ATOMIC_ACQUIRE))
+            return;
+        uint64_t flags;
+        __asm__ volatile("pushfq; popq %0":"=r"(flags)::"memory","cc");
+        if(flags&(1ULL<<9U))
+            __asm__ volatile("sti; hlt":::"memory");
+        else
+            __asm__ volatile("pause":::"memory");
+    }
+}
+
+static void nvme_transfer_unlock(nvme_controller_t* c)
+{
+    __atomic_store_n(&c->io_transfer_busy,0U,__ATOMIC_RELEASE);
+}
+
 static int submit_command(nvme_controller_t* c, int admin,
                           nvme_command_t* command, uint32_t* result)
 {

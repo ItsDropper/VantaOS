@@ -24,6 +24,11 @@
 #define ADAPTER_QUEUE_BYTES     (64U * 1024U)
 #define ADAPTER_TIMEOUT_MS      2000U
 #define ADAPTER_POLL_MS         5U
+#define ADAPTER_RM_CLIENT_HANDLE  0x100U
+#define ADAPTER_RM_DEVICE_HANDLE  0x101U
+#define ADAPTER_RM_VASPACE_HANDLE 0x102U
+#define ADAPTER_RM_DEVICE_VA_SIZE (UINT64_C(1) << 40U)
+#define ADAPTER_RM_VASPACE_LIMIT  ((UINT64_C(1) << 48U) - 1U)
 
 nvx_gsp_handoff_result_t nvx_gsp_adapter_check_handoff(
     const nvx_mmio_region_t *bar0, uint16_t pci_command,
@@ -131,6 +136,85 @@ static void say(const nvx_bringup_io_t *io, const char *s)
 {
     if (io && io->text)
         io->text(s, io->context);
+}
+
+static int rm_objects_active(void)
+{
+    return g_core_objects.client_created||g_core_objects.device_created||
+        g_core_objects.vaspace_created||g_core_objects.in_flight_stage||
+        g_core_objects.in_flight_operation.handle.valid;
+}
+
+int nvx_gsp_adapter_create_core_objects(void)
+{
+    nvx_gsp_rmapi_status_t status;
+    if(!g_session_live||!g_session.gsp_rm_initialized||
+       !g_session.rpc_manager.initialized) {
+        status=NVX_GSP_RMAPI_BUSY;
+        goto done;
+    }
+    if(g_core_objects.in_flight_stage>=NVX_GSP_RM_CORE_FREE_VASPACE) {
+        status=NVX_GSP_RMAPI_BUSY;
+        goto done;
+    }
+    if(g_core_objects.in_flight_stage>=NVX_GSP_RM_CORE_CREATE_CLIENT&&
+       g_core_objects.in_flight_stage<=NVX_GSP_RM_CORE_CREATE_VASPACE) {
+        status=nvx_gsp_rm_resume_core_objects(&g_session.rpc_manager,
+            &g_core_objects,g_rm_scratch,sizeof(g_rm_scratch),g_rm_response,
+            sizeof(g_rm_response),ADAPTER_TIMEOUT_MS,ADAPTER_POLL_MS,
+            adapter_delay,NULL);
+    } else if(g_core_objects.client_created&&g_core_objects.device_created&&
+              g_core_objects.vaspace_created) {
+        status=NVX_GSP_RMAPI_OK;
+    } else {
+        status=nvx_gsp_rm_create_core_objects(&g_session.rpc_manager,
+            ADAPTER_RM_CLIENT_HANDLE,ADAPTER_RM_DEVICE_HANDLE,
+            ADAPTER_RM_VASPACE_HANDLE,0U,ADAPTER_RM_DEVICE_VA_SIZE,
+            ADAPTER_RM_VASPACE_LIMIT,g_rm_scratch,sizeof(g_rm_scratch),
+            g_rm_response,sizeof(g_rm_response),ADAPTER_TIMEOUT_MS,
+            ADAPTER_POLL_MS,adapter_delay,NULL,&g_core_objects);
+    }
+done:
+    g_rm_create_status=(uint32_t)status;
+    if(status==NVX_GSP_RMAPI_OK&&g_core_objects.client_created&&
+       g_core_objects.device_created&&g_core_objects.vaspace_created&&
+       !g_core_objects.in_flight_stage)
+        g_rm_independent_rpc_validated=1U;
+    (void)nvx_gsp_adapter_progress();
+    return status==NVX_GSP_RMAPI_OK?0:1;
+}
+
+int nvx_gsp_adapter_destroy_core_objects(void)
+{
+    nvx_gsp_rmapi_status_t status;
+    if(!g_session_live) {
+        status=NVX_GSP_RMAPI_BUSY;
+        goto done;
+    }
+    if(!rm_objects_active()) {
+        status=NVX_GSP_RMAPI_OK;
+        goto done;
+    }
+    if(!g_session.gsp_rm_initialized||!g_session.rpc_manager.initialized) {
+        status=NVX_GSP_RMAPI_BUSY;
+        goto done;
+    }
+    if(g_core_objects.in_flight_stage>=NVX_GSP_RM_CORE_CREATE_CLIENT&&
+       g_core_objects.in_flight_stage<=NVX_GSP_RM_CORE_CREATE_VASPACE) {
+        status=nvx_gsp_rm_resume_core_objects(&g_session.rpc_manager,
+            &g_core_objects,g_rm_scratch,sizeof(g_rm_scratch),g_rm_response,
+            sizeof(g_rm_response),ADAPTER_TIMEOUT_MS,ADAPTER_POLL_MS,
+            adapter_delay,NULL);
+        if(status!=NVX_GSP_RMAPI_OK)goto done;
+    }
+    status=nvx_gsp_rm_destroy_core_objects(&g_session.rpc_manager,
+        &g_core_objects,g_rm_scratch,sizeof(g_rm_scratch),g_rm_response,
+        sizeof(g_rm_response),ADAPTER_TIMEOUT_MS,ADAPTER_POLL_MS,
+        adapter_delay,NULL);
+done:
+    g_rm_destroy_status=(uint32_t)status;
+    (void)nvx_gsp_adapter_progress();
+    return status==NVX_GSP_RMAPI_OK?0:1;
 }
 
 static void say_hex(const nvx_bringup_io_t *io, const char *label, uint64_t v)

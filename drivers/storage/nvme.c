@@ -756,80 +756,129 @@ static int prepare_io_command(nvme_controller_t* c, nvme_namespace_t* ns,
     c->io_tail = (uint16_t)((c->io_tail + 1U) % c->queue_depth);
     return 1;
 }
-static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
-{
-    uint32_t completed = 0U;
-    const uint64_t start_ms = timer_get_monotonic_ms();
-    uint64_t last_ms = start_ms;
-    uint32_t stalled_spins = 0U;
-    const uint32_t timeout_ms = NVME_COMMAND_TIMEOUT_MS;
-    volatile nvme_completion_t* queue =
-        (volatile nvme_completion_t*)c->io_completion.virtual_address;
 
+static int nvme_io_batch_complete(nvme_controller_t* c,uint32_t pending)
+{
+    for(uint32_t i=0U;i<pending;i++)
+        if(!__atomic_load_n(&c->io_slots[i].completed,__ATOMIC_ACQUIRE))
+            return 0;
+    return 1;
+}
+
+static int nvme_wait_io_batch(nvme_controller_t* c,uint32_t pending,
+                              int allow_halt)
+{
+    const uint64_t start_ms=timer_get_monotonic_ms();
+    uint64_t last_ms=start_ms;
+    uint32_t stalled_spins=0U;
+    if(!c||pending>NVME_IO_SLOTS)
+        return 0;
 #ifdef VANTAOS_SELF_TEST
     /*
-     * Exercise the in-flight abort path after the submission doorbell has
-     * been rung. The caller must reset/quiesce the controller before reusing
-     * any queue or PRP memory.
+     * Inject a failure after the submission doorbell has been rung. The
+     * caller must reset/quiesce before reusing queue or PRP memory.
      */
-    if (c->selftest_force_io_timeout) {
-        c->selftest_force_io_timeout = 0U;
-        c->failed = 1U;
-        serial_write("VANTAOS_NVME_SELFTEST_TIMEOUT_INJECTED\n");
+    if(c->selftest_force_io_timeout) {
+        c->selftest_force_io_timeout=0U;
+        __atomic_store_n(&c->failed,1U,__ATOMIC_RELEASE);
+        serial_write("VANTAOS_NVME_SELFTEST_TIMEOUT_INJECTED\\n");
         return 0;
     }
 #endif
-
-    while (completed < pending) {
-        if (nvme_wait_deadline_expired(start_ms, timeout_ms,
-                                       &last_ms, &stalled_spins))
+    while(!nvme_io_batch_complete(c,pending)) {
+        if(__atomic_load_n(&c->failed,__ATOMIC_ACQUIRE)||
+           (mmio_read32(c->registers,0x1CU)&NVME_CSTS_CFS)) {
+            __atomic_store_n(&c->failed,1U,__ATOMIC_RELEASE);
+            return 0;
+        }
+        if(nvme_wait_deadline_expired(start_ms,NVME_COMMAND_TIMEOUT_MS,
+                                      &last_ms,&stalled_spins))
             break;
-        if (mmio_read32(c->registers, 0x1CU) & NVME_CSTS_CFS) {
-            c->failed = 1U;
-            return 0;
-        }
-
-        nvme_completion_t completion;
-        uint16_t status_phase = queue[c->io_head].status_phase;
-        __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        if ((status_phase & 1U) != c->io_phase) {
-            __asm__ volatile ("pause");
-            continue;
-        }
-        completion.result = queue[c->io_head].result;
-        completion.reserved = queue[c->io_head].reserved;
-        completion.submission_head = queue[c->io_head].submission_head;
-        completion.submission_id = queue[c->io_head].submission_id;
-        completion.command_id = queue[c->io_head].command_id;
-        completion.status_phase = status_phase;
-        nvme_io_slot_t* found = 0;
-        for (uint32_t i = 0U; i < NVME_IO_SLOTS; ++i) {
-            nvme_io_slot_t* candidate = &c->io_slots[i];
-            if (candidate->active && !candidate->completed &&
-                candidate->command_id == completion.command_id) {
-                found = candidate;
-                break;
-            }
-        }
-        if (!found) {
-            c->failed = 1U;
-            return 0;
-        }
-        found->completed = 1U;
-        found->success = ((completion.status_phase >> 1U) == 0U);
-        ++completed;
-        c->io_head = (uint16_t)((c->io_head + 1U) % c->queue_depth);
-        if (c->io_head == 0U)
-            c->io_phase ^= 1U;
-        __atomic_thread_fence(__ATOMIC_SEQ_CST);
-        *c->io_completion_doorbell = c->io_head;
+        if(c->msi_enabled&&allow_halt)
+            __asm__ volatile("sti; hlt":::"memory");
+        else
+            __asm__ volatile("pause":::"memory");
+        /* Timer wakeups also recover completions if an MSI was coalesced/lost. */
+        (void)nvme_drain_io_completions(c);
     }
-    if (completed != pending) {
-        c->failed = 1U;
-        serial_write("VANTAOS_NVME_IO_BATCH_TIMEOUT\n");
+    if(!nvme_io_batch_complete(c,pending)) {
+        __atomic_store_n(&c->failed,1U,__ATOMIC_RELEASE);
+        serial_write("VANTAOS_NVME_IO_BATCH_TIMEOUT\\n");
         return 0;
     }
     return 1;
+}
+
+static int nvme_wait_sync_completion(nvme_controller_t* c,int allow_halt,
+                                     uint32_t* result)
+{
+    const uint64_t start_ms=timer_get_monotonic_ms();
+    uint64_t last_ms=start_ms;
+    uint32_t stalled_spins=0U;
+    while(!__atomic_load_n(&c->sync_waiter_completed,__ATOMIC_ACQUIRE)) {
+        if(__atomic_load_n(&c->failed,__ATOMIC_ACQUIRE)||
+           (mmio_read32(c->registers,0x1CU)&NVME_CSTS_CFS)) {
+            __atomic_store_n(&c->failed,1U,__ATOMIC_RELEASE);
+            return 0;
+        }
+        if(nvme_wait_deadline_expired(start_ms,NVME_COMMAND_TIMEOUT_MS,
+                                      &last_ms,&stalled_spins))
+            break;
+        if(c->msi_enabled&&allow_halt)
+            __asm__ volatile("sti; hlt":::"memory");
+        else
+            __asm__ volatile("pause":::"memory");
+        (void)nvme_drain_io_completions(c);
+    }
+    if(!__atomic_load_n(&c->sync_waiter_completed,__ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&c->failed,1U,__ATOMIC_RELEASE);
+        serial_write("VANTAOS_NVME_IO_SYNC_TIMEOUT\\n");
+        return 0;
+    }
+    if(result)
+        *result=__atomic_load_n(&c->sync_waiter_result,__ATOMIC_RELAXED);
+    return __atomic_load_n(&c->sync_waiter_success,__ATOMIC_RELAXED)!=0U;
+}
+
+static int nvme_submit_io_sync(nvme_controller_t* c,nvme_command_t* command,
+                               uint32_t* result)
+{
+    uint64_t flags;
+    volatile nvme_command_t* queue;
+    uint16_t id;
+    int allow_halt;
+    if(!c||!command)
+        return 0;
+    flags=spinlock_lock_irqsave(&c->io_lock);
+    if(!c->initialized||c->failed||!c->io_queue_ready||
+       c->sync_waiter_active) {
+        spinlock_unlock_irqrestore(&c->io_lock,flags);
+        return 0;
+    }
+    id=next_io_command_id(c);
+    command->command_id=id;
+    c->sync_waiter_command_id=id;
+    c->sync_waiter_result=0U;
+    c->sync_waiter_success=0U;
+    c->sync_waiter_completed=0U;
+    c->sync_waiter_active=1U;
+    queue=(volatile nvme_command_t*)c->io_submission.virtual_address;
+    queue[c->io_tail]=*command;
+    c->io_tail=(uint16_t)((c->io_tail+1U)%c->queue_depth);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    *c->io_submission_doorbell=c->io_tail;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    allow_halt=(flags&(1ULL<<9U))!=0U;
+    spinlock_unlock_irqrestore(&c->io_lock,flags);
+
+    int completed=nvme_wait_sync_completion(c,allow_halt,result);
+    flags=spinlock_lock_irqsave(&c->io_lock);
+    c->sync_waiter_active=0U;
+    c->sync_waiter_command_id=0U;
+    c->sync_waiter_completed=0U;
+    c->sync_waiter_success=0U;
+    spinlock_unlock_irqrestore(&c->io_lock,flags);
+    return completed;
 }
 
 static block_status_t namespace_transfer(nvme_namespace_t* ns, uint64_t lba,

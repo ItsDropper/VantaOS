@@ -128,15 +128,13 @@ static void initialize_devices(void)
         devices[i].partition_scheme = PARTITION_SCHEME_GPT;
         devices[i].partition_start_lba = 40U + i * 200U;
         devices[i].partition_size_lba = TEST_SECTORS;
-        devices[i].partition_type_guid[0] = i == 0U ? esp_guid[0] : 0xAAU;
-        memcpy(devices[i].partition_unique_guid,
-               i == 0U ? (uint8_t[16]){
-                   0xA0U,0xA1U,0xA2U,0xA3U,0xA4U,0xA5U,0xA6U,0xA7U,
-                   0xA8U,0xA9U,0xAAU,0xABU,0xACU,0xADU,0xAEU,0xAFU
-               } : (uint8_t[16]){
-                   0xB0U,0xB1U,0xB2U,0xB3U,0xB4U,0xB5U,0xB6U,0xB7U,
-                   0xB8U,0xB9U,0xBAU,0xBBU,0xBCU,0xBDU,0xBEU,0xBFU
-               }, 16U);
+        if (i == 0U)
+            memcpy(devices[i].partition_type_guid, esp_guid, 16U);
+        else
+            memset(devices[i].partition_type_guid, 0xAA, 16U);
+        for (unsigned j = 0U; j < 16U; ++j)
+            devices[i].partition_unique_guid[j] =
+                (uint8_t)((i == 0U ? 0xA0U : 0xB0U) + j);
     }
     enumeration[0] = &devices[0];
     enumeration[1] = &devices[1];

@@ -219,6 +219,9 @@ static partition_scan_status_t scan_mbr(partition_read_fn read, void *ctx,
         uint8_t ebr[SECTOR];
         if (!read_checked(read, ctx, disk, current, 1U, ebr)) return PARTITION_SCAN_IO_ERROR;
         if (ebr[510] != 0x55U || ebr[511] != 0xAAU) return PARTITION_SCAN_BAD_TABLE;
+        /* EBRs define at most a logical partition and an extended link. */
+        if (!zeros(ebr + MBR_OFF + 32U, 32U))
+            return PARTITION_SCAN_BAD_TABLE;
         const uint8_t *logical = ebr + MBR_OFF;
         uint8_t type = logical[4U];
         uint64_t start = current + rd32(logical + 8U), length = rd32(logical + 12U);

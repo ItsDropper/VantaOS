@@ -205,7 +205,12 @@ int nvx_gsp_adapter_destroy_core_objects(void)
             &g_core_objects,g_rm_scratch,sizeof(g_rm_scratch),g_rm_response,
             sizeof(g_rm_response),ADAPTER_TIMEOUT_MS,ADAPTER_POLL_MS,
             adapter_delay,NULL);
-        if(status!=NVX_GSP_RMAPI_OK)goto done;
+        /*
+         * A definitive allocation rejection may have rolled every parent
+         * object back successfully. In that case shutdown is safe to continue.
+         * Any retained flag or in-flight handle still blocks quiescence.
+         */
+        if(status!=NVX_GSP_RMAPI_OK&&rm_objects_active())goto done;
     }
     status=nvx_gsp_rm_destroy_core_objects(&g_session.rpc_manager,
         &g_core_objects,g_rm_scratch,sizeof(g_rm_scratch),g_rm_response,

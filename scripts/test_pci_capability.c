@@ -252,6 +252,7 @@ int main(void)
     assert(!pci_enable_msi(&device, 0x61U, 1U));
     assert(pci_read_config16(&device, 0x52U) == 0x0080U);
 
+    assert(!pci_enable_msi(&device, 0x61U, 255U));
     assert(!pci_enable_msi(&device, 0x61U, 256U));
     assert(!pci_enable_msi(&device, 0x3FU, 1U));
     assert(!pci_enable_msi(&device, 0x80U, 1U));

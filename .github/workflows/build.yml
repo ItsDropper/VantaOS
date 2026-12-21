@@ -129,6 +129,13 @@ jobs:
             scripts/test_uefi_boot_options.c -o /tmp/vantaos-uefi-boot-options-test
           /tmp/vantaos-uefi-boot-options-test
 
+      - name: Test GPT and MBR EFI system partition exclusion
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            scripts/test_fat32_volume_policy.c \
+            -o /tmp/vantaos-fat32-volume-policy-test
+          /tmp/vantaos-fat32-volume-policy-test
+
       - name: Test bounded boot memory-map region coalescing
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -Iinclude \

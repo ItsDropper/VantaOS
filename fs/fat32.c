@@ -580,22 +580,109 @@ void fat32_initialize(void)
             serial_write("VANTAOS_FAT32_BOOT_IDENTITY_NOT_FOUND\n");
             return;
         }
-        if (selected->sector_size != 512U || selected->sector_count == 0U)
+        block_device_t *boot_device = selected;
+        if (boot_device->sector_size != 512U ||
+            boot_device->sector_count == 0U)
         {
             serial_write("VANTAOS_FAT32_BOOT_IDENTITY_INVALID\n");
             return;
         }
-        active_device = selected;
-        if (!mount_partition(0U, 0U))
+
+        const int boot_device_is_esp =
+            fat32_volume_is_efi_system_partition(
+                boot_device->partition_scheme, boot_device->partition_type,
+                boot_device->partition_type_guid);
+        if (!boot_device_is_esp)
         {
-            active_device = 0;
-            mounted = 0;
-            serial_write("VANTAOS_FAT32_BOOT_VOLUME_MOUNT_FAIL\n");
+            active_device = boot_device;
+            if (!mount_partition(0U, 0U))
+            {
+                active_device = 0;
+                mounted = 0;
+                serial_write("VANTAOS_FAT32_BOOT_VOLUME_MOUNT_FAIL\n");
+                return;
+            }
+#ifdef VANTAOS_SELF_TEST
+            serial_write("VANTAOS_FAT32_BOOT_VOLUME_SELECTED_OK\n");
+#endif
             return;
         }
+
+        /*
+         * The EFI System Partition contains the loader, not the installed
+         * system data. Resolve its parent disk and prefer exactly one valid
+         * non-ESP FAT32 sibling. This prevents an installed system from
+         * mounting the small boot partition instead of its data partition.
+         */
+        block_device_t *data_volume = 0;
+        if (boot_device->parent_device)
+        {
+            for (uint32_t i = 0U; i < identity_count; ++i)
+            {
+                block_device_t *candidate = block_device_get(i);
+                if (!candidate || candidate == boot_device ||
+                    candidate->parent_device != boot_device->parent_device ||
+                    (candidate->flags & BLOCK_DEVICE_PARTITION) == 0U ||
+                    candidate->sector_size != 512U ||
+                    candidate->sector_count == 0U ||
+                    fat32_volume_is_efi_system_partition(
+                        candidate->partition_scheme, candidate->partition_type,
+                        candidate->partition_type_guid))
+                    continue;
+
+                active_device = candidate;
+                mounted = 0;
+                if (!mount_partition(0U, 0U))
+                    continue;
+                if (data_volume)
+                {
+                    active_device = 0;
+                    mounted = 0;
+                    serial_write("VANTAOS_FAT32_BOOT_DATA_VOLUME_AMBIGUOUS\n");
+                    return;
+                }
+                data_volume = candidate;
+            }
+        }
+
+        if (data_volume)
+        {
+            active_device = data_volume;
+            mounted = 0;
+            if (!mount_partition(0U, 0U))
+            {
+                active_device = 0;
+                mounted = 0;
+                serial_write("VANTAOS_FAT32_BOOT_DATA_VOLUME_MOUNT_FAIL\n");
+                return;
+            }
 #ifdef VANTAOS_SELF_TEST
-        serial_write("VANTAOS_FAT32_BOOT_VOLUME_SELECTED_OK\n");
+            serial_write("VANTAOS_FAT32_BOOT_DATA_VOLUME_SELECTED_OK\n");
 #endif
+            return;
+        }
+
+        /* Live media may have only an ESP; installed writable media may not. */
+        if ((boot_info->flags & VANTA_BOOT_FLAG_STORAGE_READ_ONLY) != 0U)
+        {
+            active_device = boot_device;
+            mounted = 0;
+            if (!mount_partition(0U, 0U))
+            {
+                active_device = 0;
+                mounted = 0;
+                serial_write("VANTAOS_FAT32_BOOT_ESP_LIVE_MOUNT_FAIL\n");
+                return;
+            }
+#ifdef VANTAOS_SELF_TEST
+            serial_write("VANTAOS_FAT32_BOOT_ESP_LIVE_FALLBACK_OK\n");
+#endif
+            return;
+        }
+
+        active_device = 0;
+        mounted = 0;
+        serial_write("VANTAOS_FAT32_BOOT_DATA_VOLUME_NOT_FOUND\n");
         return;
     }
 

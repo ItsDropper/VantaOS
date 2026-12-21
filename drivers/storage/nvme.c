@@ -1291,7 +1291,7 @@ static storage_probe_result_t nvme_probe(const struct pci_device* pci)
     if (!submit_command(c, 1, &create_sq, 0)) goto fail;
     c->io_queue_ready = 1U;
     if (c->msi_enabled)
-        serial_write("VANTAOS_NVME_MSI_IO_CQ_READY\\n");
+        serial_write("VANTAOS_NVME_MSI_IO_CQ_READY\n");
 
     /* A single page holds up to 1024 active namespace IDs. */
     if (!identify(c, 0U, NVME_CNS_ACTIVE_NAMESPACES)) goto fail;
@@ -1329,14 +1329,14 @@ fail:
         else {
             /* Keep this controller slot bound to the still-registered IRQ. */
             ++controller_count;
-            serial_write("VANTAOS_NVME_IRQ_RELEASE_FAIL\\n");
+            serial_write("VANTAOS_NVME_IRQ_RELEASE_FAIL\n");
         }
     } else {
         /* Device may still DMA or interrupt; retain its queues and handler. */
         ++controller_count;
-        serial_write("VANTAOS_NVME_DMA_RETAINED_AFTER_RESET_TIMEOUT\\n");
+        serial_write("VANTAOS_NVME_DMA_RETAINED_AFTER_RESET_TIMEOUT\n");
     }
-    serial_write("VANTAOS_NVME_CONTROLLER_FAIL\\n");
+    serial_write("VANTAOS_NVME_CONTROLLER_FAIL\n");
     return STORAGE_PROBE_FAILED;
 }
 

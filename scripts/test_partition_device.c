@@ -144,6 +144,10 @@ int main(void)
     assert(partition != NULL);
     assert(partition->parent_device == &disk3.core);
     assert(partition->core.parent == &disk3.core);
+    for (unsigned i = 0U; i < 16U; ++i) {
+        assert(partition->partition_type_guid[i] == 0U);
+        assert(partition->partition_unique_guid[i] == 0U);
+    }
     assert(device_find(DEVICE_BUS_VIRTUAL, "parent-diskp1") ==
            &partition->core);
     assert(block_device_unregister(&disk3) == BLOCK_STATUS_BUSY);

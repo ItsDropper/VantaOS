@@ -12,6 +12,7 @@
 #include "partition_scan.h"
 #include "fat32_volume_policy.h"
 #include "serial.h"
+#include "vanta_boot_info.h"
 #ifdef VANTAOS_SELF_TEST
 #define FAT32_RENAME_DIAG(message) serial_write(message "\n")
 #else
@@ -503,10 +504,100 @@ static int fat32_make_short_name(const char* input, uint8_t out[11])
     return base != 0;
 }
 
+static int fat32_matches_boot_device_identity(
+    const block_device_t *candidate, const vanta_boot_info_t *boot_info)
+{
+    if (!candidate || !boot_info ||
+        (boot_info->flags & VANTA_BOOT_FLAG_DEVICE_IDENTITY_VALID) == 0U ||
+        (candidate->flags & BLOCK_DEVICE_PARTITION) == 0U ||
+        candidate->partition_start_lba !=
+            boot_info->boot_device_partition_start_lba ||
+        candidate->partition_size_lba !=
+            boot_info->boot_device_partition_size_lba)
+        return 0;
+
+    if (boot_info->boot_device_identity_scheme ==
+        VANTA_BOOT_DEVICE_IDENTITY_GPT)
+    {
+        if (candidate->partition_scheme != PARTITION_SCHEME_GPT)
+            return 0;
+        for (size_t i = 0U; i < 16U; ++i)
+            if (candidate->partition_unique_guid[i] !=
+                boot_info->boot_device_signature[i])
+                return 0;
+        return 1;
+    }
+
+    if (boot_info->boot_device_identity_scheme ==
+        VANTA_BOOT_DEVICE_IDENTITY_MBR)
+    {
+        if (candidate->partition_scheme != PARTITION_SCHEME_MBR)
+            return 0;
+        for (size_t i = 0U; i < 4U; ++i)
+            if (candidate->partition_mbr_disk_signature[i] !=
+                boot_info->boot_device_signature[i])
+                return 0;
+        return 1;
+    }
+    return 0;
+}
+
 void fat32_initialize(void)
 {
     mounted = 0;
     active_device = 0;
+
+    const vanta_boot_info_t *boot_info = kernel_get_boot_info();
+    const int has_firmware_identity =
+        boot_info &&
+        boot_info->source == VANTA_BOOT_SOURCE_UEFI &&
+        (boot_info->flags & VANTA_BOOT_FLAG_DEVICE_IDENTITY_VALID) != 0U;
+
+    /*
+     * An explicit firmware identity is authoritative. A stale, malformed,
+     * missing, or ambiguous match fails closed instead of selecting another
+     * valid disk. The identified ESP may be mounted, but live-boot write
+     * protection remains enforced by the block-device layer.
+     */
+    if (has_firmware_identity)
+    {
+        block_device_t *selected = 0;
+        uint32_t identity_count = block_device_count();
+        for (uint32_t i = 0U; i < identity_count; ++i)
+        {
+            block_device_t *candidate = block_device_get(i);
+            if (!fat32_matches_boot_device_identity(candidate, boot_info))
+                continue;
+            if (selected)
+            {
+                serial_write("VANTAOS_FAT32_BOOT_IDENTITY_AMBIGUOUS\\n");
+                return;
+            }
+            selected = candidate;
+        }
+        if (!selected)
+        {
+            serial_write("VANTAOS_FAT32_BOOT_IDENTITY_NOT_FOUND\\n");
+            return;
+        }
+        if (selected->sector_size != 512U || selected->sector_count == 0U)
+        {
+            serial_write("VANTAOS_FAT32_BOOT_IDENTITY_INVALID\\n");
+            return;
+        }
+        active_device = selected;
+        if (!mount_partition(0U, 0U))
+        {
+            active_device = 0;
+            mounted = 0;
+            serial_write("VANTAOS_FAT32_BOOT_VOLUME_MOUNT_FAIL\\n");
+            return;
+        }
+#ifdef VANTAOS_SELF_TEST
+        serial_write("VANTAOS_FAT32_BOOT_VOLUME_SELECTED_OK\\n");
+#endif
+        return;
+    }
 
     /* Never pick a disk by registration order. Probe every readable,
        512-byte-sector device, including UEFI-protected read-only media, and

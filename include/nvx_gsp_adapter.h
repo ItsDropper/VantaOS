@@ -63,6 +63,8 @@ nvx_gsp_handoff_result_t nvx_gsp_adapter_check_handoff(
  * inferred. Zeroed at the beginning of each start.
  */
 typedef struct nvx_gsp_adapter_rm_progress {
+    uint32_t create_status;
+    uint32_t destroy_status;
     uint32_t client_handle;
     uint32_t device_handle;
     uint32_t vaspace_handle;
@@ -70,6 +72,7 @@ typedef struct nvx_gsp_adapter_rm_progress {
     uint8_t device_created;
     uint8_t vaspace_created;
     uint8_t in_flight_stage;
+    uint8_t independent_rpc_validated;
     nvx_gsp_rm_core_operation_record_t operation[6];
 } nvx_gsp_adapter_rm_progress_t;
 

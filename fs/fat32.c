@@ -602,6 +602,7 @@ void fat32_initialize(void)
                 serial_write("VANTAOS_FAT32_BOOT_VOLUME_MOUNT_FAIL\n");
                 return;
             }
+            serial_write("VANTAOS_FAT32_BOOT_VOLUME_SELECTED\n");
 #ifdef VANTAOS_SELF_TEST
             serial_write("VANTAOS_FAT32_BOOT_VOLUME_SELECTED_OK\n");
 #endif
@@ -656,6 +657,7 @@ void fat32_initialize(void)
                 serial_write("VANTAOS_FAT32_BOOT_DATA_VOLUME_MOUNT_FAIL\n");
                 return;
             }
+            serial_write("VANTAOS_FAT32_BOOT_DATA_VOLUME_SELECTED\n");
 #ifdef VANTAOS_SELF_TEST
             serial_write("VANTAOS_FAT32_BOOT_DATA_VOLUME_SELECTED_OK\n");
 #endif
@@ -674,6 +676,7 @@ void fat32_initialize(void)
                 serial_write("VANTAOS_FAT32_BOOT_ESP_LIVE_MOUNT_FAIL\n");
                 return;
             }
+            serial_write("VANTAOS_FAT32_BOOT_ESP_LIVE_FALLBACK\n");
 #ifdef VANTAOS_SELF_TEST
             serial_write("VANTAOS_FAT32_BOOT_ESP_LIVE_FALLBACK_OK\n");
 #endif

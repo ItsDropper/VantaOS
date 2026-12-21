@@ -289,9 +289,11 @@ typedef struct nvx_gsp_rm_core_objects {
 
 /*
  * Allocate RM root/client, device, and NV01_MEMORY_VIRTUAL objects in order.
- * The caller supplies stable, unique RM handles and an explicit device VA
- * size/limit. On failure, completed allocations are freed in reverse order;
- * a timeout is returned without freeing potentially in-flight objects.
+ * The caller must pass a zero-initialized state object, stable scratch/response
+ * buffers, stable unique RM handles, and explicit device VA size/limit.
+ * Completed allocations are freed in reverse order on definitive failure.
+ * On timeout/ambiguous response, state retains the RPC handle; call
+ * nvx_gsp_rm_resume_core_objects() with the same buffers, never create again.
  */
 /* Free VA space, device, and client in reverse dependency order.
  * Stops at the first failure and preserves all still-live ownership flags.

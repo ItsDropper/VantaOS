@@ -13,6 +13,7 @@
 #include "nvx_gsp_falcon.h"
 #include "nvx_gsp_quiesce.h"
 #include "nvx_mmio.h"
+#include "nvx_gsp_rmapi.h"
 
 /*
  * Production platform adapter for the GA106 coordinator
@@ -61,6 +62,22 @@ nvx_gsp_handoff_result_t nvx_gsp_adapter_check_handoff(
  * validation harness derives per-stage evidence from this; nothing here is
  * inferred. Zeroed at the beginning of each start.
  */
+typedef struct nvx_gsp_adapter_rm_progress {
+    uint32_t client_handle;
+    uint32_t device_handle;
+    uint32_t vaspace_handle;
+    uint8_t client_created;
+    uint8_t device_created;
+    uint8_t vaspace_created;
+    uint8_t in_flight_stage;
+    nvx_gsp_rm_core_operation_record_t operation[6];
+} nvx_gsp_adapter_rm_progress_t;
+
+/* Copy only stable RM evidence; never expose the live RPC handle or pointers. */
+void nvx_gsp_adapter_capture_rm_progress(
+    nvx_gsp_adapter_rm_progress_t *out,
+    const nvx_gsp_rm_core_objects_t *objects);
+
 typedef struct nvx_gsp_adapter_progress {
     uint8_t pci_found;
     uint8_t bar_valid;
@@ -89,6 +106,7 @@ typedef struct nvx_gsp_adapter_progress {
     uint32_t shutdown_status;
     nvx_gsp_quiesce_engine_report_t quiesce_gsp;
     nvx_gsp_quiesce_engine_report_t quiesce_sec2;
+    nvx_gsp_adapter_rm_progress_t rm;
     char firmware_version[48];
 } nvx_gsp_adapter_progress_t;
 
@@ -105,5 +123,8 @@ int nvx_gsp_adapter_start(const nvx_bringup_io_t *io, const char *firmware_versi
 
 /* Quiesce SEC2/GSP, then reclaim. Returns 0 only when reclaim was permitted. */
 int nvx_gsp_adapter_stop(const nvx_bringup_io_t *io);
+/* Create/destroy the adapter-owned RM root client, device and VA space. */
+int nvx_gsp_adapter_create_core_objects(void);
+int nvx_gsp_adapter_destroy_core_objects(void);
 
 #endif

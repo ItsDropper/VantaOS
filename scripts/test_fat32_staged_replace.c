@@ -12,6 +12,7 @@
 #include "fat32.h"
 #include "block_device.h"
 #include "partition_device.h"
+#include "vanta_boot_info.h"
 
 #include <assert.h>
 #include <stdint.h>
@@ -34,6 +35,13 @@ static block_device_t test_device;
 static uint64_t last_written_lba;
 static int fail_next_nonzero_data_write;
 static int fail_next_root_flush;
+
+static vanta_boot_info_t test_boot_info;
+
+const vanta_boot_info_t* kernel_get_boot_info(void)
+{
+    return &test_boot_info;
+}
 
 /* FAT32 mount diagnostics normally go to the kernel serial console. */
 void serial_write(const char* text)

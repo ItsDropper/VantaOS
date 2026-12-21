@@ -91,6 +91,12 @@ static void set_byte(uint8_t offset, uint8_t value)
                           ((uint32_t)value << shift);
 }
 
+static void set_word(uint8_t offset, uint16_t value)
+{
+    set_byte(offset, (uint8_t)value);
+    set_byte((uint8_t)(offset + 1U), (uint8_t)(value >> 8U));
+}
+
 int main(void)
 {
     const struct pci_device device = {
@@ -203,5 +209,64 @@ int main(void)
     assert((config_space[1] & 0xFFFFU) == 0x000BU);
     assert((config_space[1] >> 16U) == 0xA5A5U);
     assert(!pci_disable_bus_mastering(NULL));
+
+    /*
+     * MSI programming must use the right 32/64-bit capability layout, keep
+     * only message zero unmasked, and leave the device disabled on conflicts.
+     */
+    reset_config();
+    set_byte(0x34U, 0x50U);
+    set_byte(0x50U, 0x05U);
+    set_byte(0x51U, 0x70U);
+    set_word(0x52U, 0x0187U); /* MSI enabled, 64-bit, per-vector masking. */
+    set_byte(0x70U, 0x11U);
+    set_byte(0x71U, 0x00U); /* MSI-X disabled. */
+    assert(pci_enable_msi(&device, 0x51U, 7U));
+    assert(pci_read_config32(&device, 0x54U) == 0xFEE07000U);
+    assert(pci_read_config32(&device, 0x58U) == 0U);
+    assert(pci_read_config16(&device, 0x5CU) == 0x0051U);
+    assert(pci_read_config32(&device, 0x60U) == 0xFFFFFFFEU);
+    assert((pci_read_config16(&device, 0x52U) & 0x0071U) == 0x0001U);
+    assert(pci_disable_msi(&device));
+    assert((pci_read_config16(&device, 0x52U) & 0x0001U) == 0U);
+    assert(pci_disable_msi(&device)); /* Idempotent. */
+
+    reset_config();
+    set_byte(0x34U, 0x50U);
+    set_byte(0x50U, 0x05U);
+    set_byte(0x51U, 0x00U);
+    set_word(0x52U, 0x0000U); /* 32-bit, no per-vector mask. */
+    assert(pci_enable_msi(&device, 0x60U, 0xFEU));
+    assert(pci_read_config32(&device, 0x54U) == 0xFEEFE000U);
+    assert(pci_read_config16(&device, 0x58U) == 0x0060U);
+    assert((pci_read_config16(&device, 0x52U) & 1U) != 0U);
+
+    reset_config();
+    set_byte(0x34U, 0x50U);
+    set_byte(0x50U, 0x05U);
+    set_byte(0x51U, 0x70U);
+    set_word(0x52U, 0x0080U); /* 64-bit, no mask. */
+    set_byte(0x70U, 0x11U);
+    set_byte(0x71U, 0x00U);
+    set_word(0x72U, 0x8000U); /* MSI-X enabled: do not disturb either mode. */
+    assert(!pci_enable_msi(&device, 0x61U, 1U));
+    assert(pci_read_config16(&device, 0x52U) == 0x0080U);
+
+    assert(!pci_enable_msi(&device, 0x61U, 256U));
+    assert(!pci_enable_msi(&device, 0x80U, 1U));
+    assert(!pci_enable_msi(&device, 0xFFU, 1U));
+    assert(!pci_enable_msi(NULL, 0x61U, 1U));
+    assert(!pci_disable_msi(NULL));
+
+    /* A 64-bit MSI capability near the end of conventional config space
+     * cannot fit its address/data fields and must not be partially enabled. */
+    reset_config();
+    set_byte(0x34U, 0xF4U);
+    set_byte(0xF4U, 0x05U);
+    set_byte(0xF5U, 0x00U);
+    set_word(0xF6U, 0x0080U);
+    assert(!pci_enable_msi(&device, 0x62U, 1U));
+    assert(pci_read_config16(&device, 0xF6U) == 0x0080U);
+
     return 0;
 }

@@ -82,6 +82,38 @@ int main(void)
         assert(progress.operation[1].remote_status==UINT32_MAX);
         nvx_gsp_adapter_capture_rm_progress(&progress,NULL);
         assert(progress.client_handle==0U&&progress.in_flight_stage==0U);
+
+        progress.create_status=NVX_GSP_RMAPI_OK;
+        progress.independent_rpc_validated=1U;
+        progress.client_handle=0x100U;
+        progress.device_handle=0x101U;
+        progress.vaspace_handle=0x102U;
+        progress.client_created=1U;
+        progress.device_created=1U;
+        progress.vaspace_created=1U;
+        for(unsigned i=0U;i<3U;i++) {
+            progress.operation[i].status=NVX_GSP_RMAPI_OK;
+            progress.operation[i].remote_status=0U;
+            progress.operation[i].response_size=32U;
+        }
+        assert(nvx_gsp_adapter_rm_progress_complete(&progress));
+        progress.operation[1].remote_status=0x17U;
+        assert(!nvx_gsp_adapter_rm_progress_complete(&progress));
+        progress.operation[1].remote_status=0U;
+        progress.operation[1].response_size=31U;
+        assert(!nvx_gsp_adapter_rm_progress_complete(&progress));
+        progress.operation[1].response_size=32U;
+        progress.in_flight_stage=NVX_GSP_RM_CORE_CREATE_DEVICE;
+        assert(!nvx_gsp_adapter_rm_progress_complete(&progress));
+        progress.in_flight_stage=0U;
+        progress.device_created=0U;
+        assert(!nvx_gsp_adapter_rm_progress_complete(&progress));
+        progress.device_created=1U;
+        progress.independent_rpc_validated=0U;
+        assert(!nvx_gsp_adapter_rm_progress_complete(&progress));
+        progress.independent_rpc_validated=1U;
+        progress.create_status=NVX_GSP_RMAPI_TIMEOUT;
+        assert(!nvx_gsp_adapter_rm_progress_complete(&progress));
     }
     return 0;
 }

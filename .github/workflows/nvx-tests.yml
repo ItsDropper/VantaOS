@@ -223,6 +223,8 @@ on:
       - "scripts/test_nvx_gsp_falcon.c"
       - "scripts/test_nvx_gsp_quiesce.c"
       - "scripts/test_nvx_gsp_adapter.c"
+      - "drivers/gpu/nvx/gsp/nvx_gsp_adapter.c"
+      - "drivers/gpu/nvx/gsp/nvx_hwval_kernel.c"
       - "scripts/test_nvx_hwval.c"
       - "include/nvx_hwval.h"
       - "include/nvx_hwval_kernel.h"

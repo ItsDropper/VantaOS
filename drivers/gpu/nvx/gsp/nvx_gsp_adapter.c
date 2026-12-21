@@ -267,7 +267,7 @@ int nvx_gsp_adapter_start(const nvx_bringup_io_t *io, const char *firmware_versi
         return 1;
     }
     if(rm_objects_active()) {
-        say(io, "nvx gsp: previous RM object state is still retained; refusing a new session.\\n");
+        say(io, "nvx gsp: previous RM object state is still retained; refusing a new session.\n");
         return 1;
     }
     g_core_objects=(nvx_gsp_rm_core_objects_t){0};
@@ -390,7 +390,7 @@ int nvx_gsp_adapter_stop(const nvx_bringup_io_t *io)
     g_progress.stop_attempted=1U;
     if(rm_objects_active()&&nvx_gsp_adapter_destroy_core_objects()!=0) {
         g_progress.stop_ok=0U;
-        say(io, "nvx gsp: RM object release is not complete; session and DMA remain owned.\\n");
+        say(io, "nvx gsp: RM object release is not complete; session and DMA remain owned.\n");
         return 1;
     }
     memset(&g_quiesce, 0, sizeof(g_quiesce));

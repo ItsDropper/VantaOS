@@ -956,6 +956,93 @@ static EFI_STATUS refresh_memory_map(
     return EFI_SUCCESS;
 }
 
+
+/*
+ * Capture the hard-drive node that identifies the filesystem from which the
+ * EFI application was loaded. The node's signature is a GPT unique partition
+ * GUID or an MBR disk signature; partition start/size disambiguate MBR entries.
+ */
+static uint32_t uefi_read_u32(const UINT8 *bytes)
+{
+    return (uint32_t)bytes[0] |
+           ((uint32_t)bytes[1] << 8U) |
+           ((uint32_t)bytes[2] << 16U) |
+           ((uint32_t)bytes[3] << 24U);
+}
+
+static uint64_t uefi_read_u64(const UINT8 *bytes)
+{
+    return (uint64_t)uefi_read_u32(bytes) |
+           ((uint64_t)uefi_read_u32(bytes + 4U) << 32U);
+}
+
+static int uefi_bytes_zero(const UINT8 *bytes, UINTN length)
+{
+    for (UINTN i = 0U; i < length; ++i)
+        if (bytes[i] != 0U)
+            return 0;
+    return 1;
+}
+
+static void collect_boot_device_identity(
+    EFI_HANDLE image_handle, vanta_boot_info_t *boot_info)
+{
+    EFI_LOADED_IMAGE *loaded_image = NULL;
+    EFI_STATUS status = uefi_call_wrapper(
+        BS->HandleProtocol, 3, image_handle, &LoadedImageProtocol,
+        (void **)&loaded_image);
+    if (EFI_ERROR(status) || !loaded_image || !loaded_image->DeviceHandle)
+        return;
+
+    EFI_DEVICE_PATH_PROTOCOL *node =
+        DevicePathFromHandle(loaded_image->DeviceHandle);
+    while (node && !IsDevicePathEnd(node))
+    {
+        if (DevicePathType(node) == MEDIA_DEVICE_PATH &&
+            DevicePathSubType(node) == MEDIA_HARDDRIVE_DP)
+        {
+            /* EFI Hard Drive Media Device Path is exactly 42 bytes. */
+            if (DevicePathNodeLength(node) < 42U)
+                return;
+            const UINT8 *bytes = (const UINT8 *)node;
+            const UINT8 *signature = bytes + 24U;
+            UINT8 signature_type = bytes[41U];
+            uint32_t scheme = VANTA_BOOT_DEVICE_IDENTITY_NONE;
+            UINTN signature_length = 0U;
+
+            if (signature_type == 2U && !uefi_bytes_zero(signature, 16U))
+            {
+                scheme = VANTA_BOOT_DEVICE_IDENTITY_GPT;
+                signature_length = 16U;
+            }
+            else if (signature_type == 1U &&
+                     !uefi_bytes_zero(signature, 4U))
+            {
+                scheme = VANTA_BOOT_DEVICE_IDENTITY_MBR;
+                signature_length = 4U;
+            }
+            else
+            {
+                return;
+            }
+
+            boot_info->boot_device_identity_scheme = scheme;
+            boot_info->boot_device_partition_number =
+                uefi_read_u32(bytes + 4U);
+            boot_info->boot_device_partition_start_lba =
+                uefi_read_u64(bytes + 8U);
+            boot_info->boot_device_partition_size_lba =
+                uefi_read_u64(bytes + 16U);
+            for (UINTN i = 0U; i < signature_length; ++i)
+                boot_info->boot_device_signature[i] = signature[i];
+            boot_info->flags |= VANTA_BOOT_FLAG_DEVICE_IDENTITY_VALID;
+            serial_write("VANTAOS_UEFI_BOOT_DEVICE_IDENTITY_READY\n");
+            return;
+        }
+        node = NextDevicePathNode(node);
+    }
+}
+
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE* system_table)
 {
     InitializeLib(image_handle, system_table);
@@ -1002,6 +1089,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE* system_tab
     boot_info->struct_size = sizeof(*boot_info);
     boot_info->version = VANTA_BOOT_INFO_VERSION;
     boot_info->source = VANTA_BOOT_SOURCE_UEFI;
+    collect_boot_device_identity(image_handle, boot_info);
     if (allow_storage_writes)
         serial_write("VANTAOS_UEFI_STORAGE_POLICY_WRITABLE\n");
     else {

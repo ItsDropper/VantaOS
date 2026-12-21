@@ -206,6 +206,10 @@ int main(void)
     memset(valid_mbr, 0, sizeof(valid_mbr));
     valid_mbr[510] = 0x55U;
     valid_mbr[511] = 0xAAU;
+    valid_mbr[440U] = 0x12U;
+    valid_mbr[441U] = 0x34U;
+    valid_mbr[442U] = 0x56U;
+    valid_mbr[443U] = 0x78U;
     valid_mbr[446U + 4U] = 0x0CU;
     write_u32(valid_mbr + 446U + 8U, 1U);
     write_u32(valid_mbr + 446U + 12U, 10U);
@@ -219,6 +223,10 @@ int main(void)
     assert(partition != NULL);
     assert(partition->parent_device == &disk3.core);
     assert(partition->core.parent == &disk3.core);
+    assert(partition->partition_start_lba == 1U);
+    assert(partition->partition_size_lba == 10U);
+    assert(partition->partition_mbr_disk_signature[0] == 0x12U);
+    assert(partition->partition_mbr_disk_signature[3] == 0x78U);
     for (unsigned i = 0U; i < 16U; ++i) {
         assert(partition->partition_type_guid[i] == 0U);
         assert(partition->partition_unique_guid[i] == 0U);
@@ -243,6 +251,10 @@ int main(void)
     partition = block_device_find("guid-diskp1");
     assert(partition != NULL);
     assert(partition->partition_scheme == 2U);
+    assert(partition->partition_start_lba == 40U);
+    assert(partition->partition_size_lba == 41U);
+    for (unsigned i = 0U; i < 4U; ++i)
+        assert(partition->partition_mbr_disk_signature[i] == 0U);
     for (unsigned i = 0U; i < 16U; ++i) {
         assert(partition->partition_type_guid[i] == (uint8_t)(0x11U + i));
         assert(partition->partition_unique_guid[i] == (uint8_t)(0xA0U + i));

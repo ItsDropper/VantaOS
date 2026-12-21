@@ -104,7 +104,11 @@ static void boot_info_adapter_probe(const vanta_boot_info_t* normalized)
         for (size_t i = 0U; i < signature_length; ++i)
             signature_present |= normalized->boot_device_signature[i] != 0U;
         ok = signature_length != 0U && signature_present &&
-             normalized->boot_device_partition_size_lba != 0U && ok;
+             normalized->boot_device_partition_number != 0U &&
+             normalized->boot_device_partition_size_lba != 0U &&
+             normalized->boot_device_partition_start_lba <=
+                 UINT64_MAX - normalized->boot_device_partition_size_lba &&
+             ok;
     }
 
     serial_write(ok ?

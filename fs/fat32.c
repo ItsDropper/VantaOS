@@ -554,10 +554,10 @@ void fat32_initialize(void)
         (boot_info->flags & VANTA_BOOT_FLAG_DEVICE_IDENTITY_VALID) != 0U;
 
     /*
-     * An explicit firmware identity is authoritative. A stale, malformed,
-     * missing, or ambiguous match fails closed instead of selecting another
-     * valid disk. The identified ESP may be mounted, but live-boot write
-     * protection remains enforced by the block-device layer.
+     * Firmware identity anchors the boot disk. If it identifies an ESP,
+     * select exactly one valid non-ESP FAT32 sibling as installed data. Only
+     * read-only live boots may fall back to the ESP itself. Stale, malformed,
+     * missing, or ambiguous identity never selects another disk.
      */
     if (has_firmware_identity)
     {

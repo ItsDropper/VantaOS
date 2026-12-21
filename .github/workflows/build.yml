@@ -131,8 +131,8 @@ jobs:
 
       - name: Test GPT and MBR EFI system partition exclusion
         run: |
-          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \\
-            scripts/test_fat32_volume_policy.c \\
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            scripts/test_fat32_volume_policy.c \
             -o /tmp/vantaos-fat32-volume-policy-test
           /tmp/vantaos-fat32-volume-policy-test
 

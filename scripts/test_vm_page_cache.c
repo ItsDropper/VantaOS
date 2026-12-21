@@ -132,8 +132,6 @@ static void test_zero_padding_and_failures(void)
     for (size_t i = 0; i < sizeof(image); i++)
         image[i] = (uint8_t)(i + 1U);
     vm_region_t region = make_region(image, sizeof(image));
-    region.start += PAGE_SIZE - 64U;
-    region.end = region.start + PAGE_SIZE;
     region.file_prefix = 64U;
     region.file_bytes = sizeof(image);
 

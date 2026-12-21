@@ -461,9 +461,8 @@ static int nvme_configure_irq(nvme_controller_t* c)
         c->irq_registered=1U;
     }
     if(!pci_enable_msi(c->pci_device,c->irq_vector,apic_get_bsp_id())) {
+        /* Defer vector release to a process-context point outside io_lock. */
         c->msi_enabled=0U;
-        if(device_irq_vector_release(c->irq_vector))
-            c->irq_registered=0U;
         return 0;
     }
     c->msi_enabled=1U;

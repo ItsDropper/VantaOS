@@ -1045,27 +1045,36 @@ static block_status_t namespace_write(block_device_t* block, uint64_t lba,
     return namespace_transfer(ns, lba, count, (void*)input, 1);
 }
 
+
 static block_status_t namespace_flush(block_device_t* block)
 {
-    nvme_namespace_t* ns = (nvme_namespace_t*)block->driver_data;
-    if (!ns || !ns->controller || !ns->controller->initialized)
+    nvme_namespace_t* ns=(nvme_namespace_t*)block->driver_data;
+    if(!ns||!ns->controller||!ns->controller->initialized)
         return BLOCK_STATUS_NOT_READY;
-    nvme_controller_t* c = ns->controller;
-    /* IRQ-save prevents same-CPU re-entry until this lock is preemption-aware. */
-    /*
-     * IRQ-save prevents local preemption/re-entry while queue state is held.
-     * timer_get_monotonic_ms() uses calibrated TSC time with IF clear, so
-     * controller deadlines still advance inside this critical section.
-     */
-    uint64_t flags = spinlock_lock_irqsave(&c->io_lock);
-    nvme_command_t command = {0};
-    command.opcode = NVME_IO_FLUSH;
-    command.namespace_id = ns->namespace_id;
-    int ok = !c->failed && submit_command(c, 0, &command, 0);
-    if (!ok && c->failed)
+    nvme_controller_t* c=ns->controller;
+    nvme_transfer_lock(c);
+    uint64_t flags=spinlock_lock_irqsave(&c->io_lock);
+    if(c->failed) {
+        int recovered=nvme_recover_controller(c);
+        spinlock_unlock_irqrestore(&c->io_lock,flags);
+        if(!recovered) {
+            nvme_transfer_unlock(c);
+            return BLOCK_STATUS_IO_ERROR;
+        }
+    } else {
+        spinlock_unlock_irqrestore(&c->io_lock,flags);
+    }
+    nvme_command_t command={0};
+    command.opcode=NVME_IO_FLUSH;
+    command.namespace_id=ns->namespace_id;
+    int ok=nvme_submit_io_sync(c,&command,0);
+    if(!ok&&__atomic_load_n(&c->failed,__ATOMIC_ACQUIRE)) {
+        flags=spinlock_lock_irqsave(&c->io_lock);
         (void)nvme_recover_controller(c);
-    spinlock_unlock_irqrestore(&c->io_lock, flags);
-    return ok ? BLOCK_STATUS_OK : BLOCK_STATUS_IO_ERROR;
+        spinlock_unlock_irqrestore(&c->io_lock,flags);
+    }
+    nvme_transfer_unlock(c);
+    return ok?BLOCK_STATUS_OK:BLOCK_STATUS_IO_ERROR;
 }
 
 static const block_device_ops_t namespace_ops = {

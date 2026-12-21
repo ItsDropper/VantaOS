@@ -51,6 +51,7 @@ int main(void)
     memset(mem, 0, 0x80000U);
     uint8_t* rsdp=mem, *rsdt=(uint8_t*)0x101000U;
     uint8_t* fadt=(uint8_t*)0x102000U, *dsdt=(uint8_t*)0x103000U;
+    uint8_t* xsdt=(uint8_t*)0x106000U;
     uint8_t* ssdt=(uint8_t*)0x104000U;
     uint8_t* madt=(uint8_t*)0x105000U;
     table(rsdt,"RSDT",48U); *(uint32_t*)(rsdt+36U)=0x102000U;
@@ -70,6 +71,68 @@ int main(void)
     assert(info.sci_interrupt==9U && info.fadt_revision==6U);
     assert(info.ssdt_count==1U && info.ssdt_total==1U);
     assert(info.ssdt_addresses[0]==0x104000U && info.ssdt_lengths[0]==40U);
+
+    /*
+     * ACPI 2.0+ prefers a valid XSDT, but a damaged extension must not make
+     * an otherwise valid legacy RSDT unusable. Exercise both root formats
+     * and malformed extension/root fallback through the real discovery path.
+     */
+    table(xsdt, "XSDT", 60U);
+    *(uint64_t*)(xsdt + 36U) = 0x102000U;
+    *(uint64_t*)(xsdt + 44U) = 0x104000U;
+    *(uint64_t*)(xsdt + 52U) = 0x105000U;
+    checksum(xsdt, 60U, 9U);
+    rsdp[15U] = 2U;
+    *(uint32_t*)(rsdp + 20U) = 36U;
+    *(uint64_t*)(rsdp + 24U) = 0x106000U;
+    checksum(rsdp, 20U, 8U);
+    checksum(rsdp, 36U, 32U);
+
+    /* A valid XSDT remains preferred even when the legacy root is damaged. */
+    rsdt[9U] ^= 1U;
+    assert(acpi_discover_tables(&info));
+    assert(info.dsdt_address == 0x103000U);
+    rsdt[9U] ^= 1U;
+
+    /* An invalid XSDT checksum falls back to the valid RSDT. */
+    xsdt[9U] ^= 1U;
+    assert(acpi_discover_tables(&info));
+    xsdt[9U] ^= 1U;
+
+    /* A valid legacy checksum with a corrupt extended checksum is recoverable. */
+    rsdp[32U] ^= 1U;
+    assert(acpi_discover_tables(&info));
+    rsdp[32U] ^= 1U;
+
+    /* Invalid extension lengths and an unmappable XSDT pointer also fall back. */
+    *(uint32_t*)(rsdp + 20U) = 20U;
+    assert(acpi_discover_tables(&info));
+    *(uint32_t*)(rsdp + 20U) = 4097U;
+    assert(acpi_discover_tables(&info));
+    *(uint32_t*)(rsdp + 20U) = 36U;
+    *(uint64_t*)(rsdp + 24U) = 0xFFFFFFFFFFFFF000ULL;
+    checksum(rsdp, 36U, 32U);
+    assert(acpi_discover_tables(&info));
+
+    /* A bad XSDT signature is rejected without discarding the RSDT. */
+    *(uint64_t*)(rsdp + 24U) = 0x106000U;
+    xsdt[0] = 'B';
+    checksum(xsdt, 60U, 9U);
+    checksum(rsdp, 36U, 32U);
+    assert(acpi_discover_tables(&info));
+    memcpy(xsdt, "XSDT", 4U);
+    checksum(xsdt, 60U, 9U);
+
+    /* Neither root being valid must fail closed instead of returning partial data. */
+    rsdt[9U] ^= 1U;
+    xsdt[9U] ^= 1U;
+    assert(!acpi_discover_tables(&info));
+    rsdt[9U] ^= 1U;
+    xsdt[9U] ^= 1U;
+
+    /* Restore the original RSDP v1 fixture for the remaining RSDT tests. */
+    rsdp[15U] = 1U;
+    checksum(rsdp, 20U, 8U);
 
     /*
      * A valid MADT may relocate the local APIC with its 64-bit type-5

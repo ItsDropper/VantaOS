@@ -82,8 +82,14 @@ int paging_map_firmware_range(uint64_t physical_address, uint64_t length);
 /* Return a readable kernel virtual alias for a validated firmware range. */
 uintptr_t paging_firmware_virtual_address(uint64_t physical_address,
                                           uint64_t length);
+/*
+ * Kernel mappings are shared by all address spaces. These helpers always
+ * mutate the shared kernel page tables and perform a global TLB shootdown,
+ * regardless of which CR3 is active on the calling CPU.
+ */
 int paging_map_mmio_page(uintptr_t virtual_address, uintptr_t physical_address);
 int paging_map_page(uintptr_t virtual_address, uintptr_t physical_address);
+void paging_unmap_page(uintptr_t virtual_address);
 int paging_map_user_page(paging_address_space_t* address_space,
                          uintptr_t virtual_address,
                          uintptr_t physical_address,

@@ -173,6 +173,15 @@ int main(void)
     fat32_initialize();
     assert(!fat32_is_mounted());
 
+    /* Cloned GPT identities on two disks are ambiguous and must fail closed. */
+    initialize_devices();
+    memcpy(devices[1].partition_unique_guid,
+           devices[0].partition_unique_guid, 16U);
+    devices[1].partition_start_lba = devices[0].partition_start_lba;
+    devices[1].partition_size_lba = devices[0].partition_size_lba;
+    fat32_initialize();
+    assert(!fat32_is_mounted());
+
     /* MBR identity uses the disk signature plus partition start/size. */
     initialize_devices();
     devices[0].partition_scheme = PARTITION_SCHEME_MBR;

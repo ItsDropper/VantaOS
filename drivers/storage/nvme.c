@@ -1272,11 +1272,15 @@ static storage_probe_result_t nvme_probe(const struct pci_device* pci)
         NVME_MAX_TRANSFER_PAGES : (1U << mdts);
     if (!c->max_transfer_pages) c->max_transfer_pages = 1U;
 
+    /* Register the handler and program PCI MSI before enabling CQ interrupts. */
+    (void)nvme_configure_irq(c);
     nvme_command_t create_cq = {0};
     create_cq.opcode = NVME_ADMIN_CREATE_IO_CQ;
     create_cq.prp1 = c->io_completion.physical_address;
     create_cq.command_dword10 = 1U | ((uint32_t)(c->queue_depth - 1U) << 16);
-    create_cq.command_dword11 = 1U; /* physically contiguous, polling completion */
+    create_cq.command_dword11 = 1U; /* physically contiguous */
+    if (c->msi_enabled)
+        create_cq.command_dword11 |= (1U << 1) | ((uint32_t)c->irq_vector << 16);
     if (!submit_command(c, 1, &create_cq, 0)) goto fail;
 
     nvme_command_t create_sq = {0};
@@ -1285,6 +1289,9 @@ static storage_probe_result_t nvme_probe(const struct pci_device* pci)
     create_sq.command_dword10 = 1U | ((uint32_t)(c->queue_depth - 1U) << 16);
     create_sq.command_dword11 = 1U | (1U << 16); /* CQID=1 */
     if (!submit_command(c, 1, &create_sq, 0)) goto fail;
+    c->io_queue_ready = 1U;
+    if (c->msi_enabled)
+        serial_write("VANTAOS_NVME_MSI_IO_CQ_READY\\n");
 
     /* A single page holds up to 1024 active namespace IDs. */
     if (!identify(c, 0U, NVME_CNS_ACTIVE_NAMESPACES)) goto fail;
@@ -1305,22 +1312,31 @@ static storage_probe_result_t nvme_probe(const struct pci_device* pci)
     return STORAGE_PROBE_BOUND;
 
 fail:
-    c->failed = 1U;
-    c->initialized = 0U;
-    mmio_write32(c->registers, 0x14U, 0U);
+    __atomic_store_n(&c->failed,1U,__ATOMIC_RELEASE);
+    c->initialized=0U;
+    c->io_queue_ready=0U;
+    (void)nvme_disable_irq(c);
+    mmio_write32(c->registers,0x14U,0U);
     /* Never release DMA memory unless the controller is confirmed stopped. */
-    if (wait_ready(c, 0)) {
-        uint64_t mapped_length = 0x1000ULL + 3ULL * c->doorbell_stride + sizeof(uint32_t);
-        (void)mmio_unmap_region((void*)c->registers, (size_t)mapped_length);
-        c->registers = 0;
+    if(wait_ready(c,0)) {
+        int irq_released=nvme_release_irq(c);
+        uint64_t mapped_length=0x1000ULL+3ULL*c->doorbell_stride+sizeof(uint32_t);
+        (void)mmio_unmap_region((void*)c->registers,(size_t)mapped_length);
+        c->registers=0;
         free_controller_memory(c);
-        nvme_restore_pci_command(pci, saved_command);
+        if(irq_released)
+            nvme_restore_pci_command(pci,saved_command);
+        else {
+            /* Keep this controller slot bound to the still-registered IRQ. */
+            ++controller_count;
+            serial_write("VANTAOS_NVME_IRQ_RELEASE_FAIL\\n");
+        }
     } else {
-        /* Reserve this slot: its DMA buffers may still be owned by hardware. */
+        /* Device may still DMA or interrupt; retain its queues and handler. */
         ++controller_count;
-        serial_write("VANTAOS_NVME_DMA_RETAINED_AFTER_RESET_TIMEOUT\n");
+        serial_write("VANTAOS_NVME_DMA_RETAINED_AFTER_RESET_TIMEOUT\\n");
     }
-    serial_write("VANTAOS_NVME_CONTROLLER_FAIL\n");
+    serial_write("VANTAOS_NVME_CONTROLLER_FAIL\\n");
     return STORAGE_PROBE_FAILED;
 }
 

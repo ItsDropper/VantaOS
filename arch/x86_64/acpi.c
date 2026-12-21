@@ -103,20 +103,13 @@ static const acpi_rsdp_v1_t* scan_rsdp(void)
         for (unsigned int i = 0; i < sizeof(signature); i++)
             if (rsdp->signature[i] != signature[i])
                 match = 0;
+        /*
+         * The legacy RSDP checksum is sufficient to safely consider the
+         * RSDT. Validate the v2+ extension separately when selecting an
+         * XSDT, so a damaged extended pointer does not hide a usable RSDT.
+         */
         if (match && checksum8(rsdp, 20U) == 0)
-        {
-            if (rsdp->revision >= 2)
-            {
-                const acpi_rsdp_v2_t* extended =
-                    (const acpi_rsdp_v2_t*)rsdp;
-                if (extended->length < sizeof(acpi_rsdp_v2_t) ||
-                    extended->length > 4096U ||
-                    !physical_range(address, extended->length) ||
-                    checksum8(extended, extended->length) != 0)
-                    continue;
-            }
             return rsdp;
-        }
     }
     return NULL;
 }
@@ -138,6 +131,25 @@ static int table_valid(const acpi_sdt_header_t* table,
         !firmware_pointer_range(table, table->length))
         return 0;
     return checksum8(table, table->length) == 0;
+}
+
+static const acpi_sdt_header_t* root_table_at(
+    uint64_t address, const char* signature, unsigned int entry_size)
+{
+    const acpi_sdt_header_t* header =
+        (const acpi_sdt_header_t*)physical_pointer(
+            address, sizeof(acpi_sdt_header_t));
+    if (!header ||
+        header->length < sizeof(acpi_sdt_header_t) ||
+        header->length > ACPI_MAX_TABLE_SIZE)
+        return NULL;
+
+    const acpi_sdt_header_t* table =
+        (const acpi_sdt_header_t*)physical_pointer(address, header->length);
+    if (!table || !table_valid(table, signature) ||
+        (table->length - sizeof(*table)) % entry_size != 0U)
+        return NULL;
+    return table;
 }
 
 static const acpi_sdt_header_t* acpi_get_root_table(
@@ -163,8 +175,16 @@ static const acpi_sdt_header_t* acpi_get_root_table(
     if (!rsdp)
         return NULL;
 
-    uint64_t root_address = rsdp->rsdt_address;
+    /*
+     * Keep a validated RSDT candidate as the compatibility path. An ACPI
+     * 2.0+ extension is optional for this purpose: malformed length/checksum,
+     * an unmappable XSDT pointer, or an invalid XSDT must not discard a
+     * usable legacy root table.
+     */
+    const acpi_sdt_header_t* root =
+        root_table_at(rsdp->rsdt_address, "RSDT", sizeof(uint32_t));
     unsigned int entry_size = sizeof(uint32_t);
+
     if (rsdp->revision >= 2U)
     {
         const acpi_rsdp_v2_t* extended_header =
@@ -178,32 +198,22 @@ static const acpi_sdt_header_t* acpi_get_root_table(
                 (const acpi_rsdp_v2_t*)physical_pointer(
                     rsdp_address, extended_header->length);
             if (extended &&
-                checksum8(extended, extended->length) == 0U &&
-                physical_range(extended->xsdt_address,
-                               sizeof(acpi_sdt_header_t)))
+                checksum8(extended, extended->length) == 0U)
             {
-                root_address = extended->xsdt_address;
-                entry_size = sizeof(uint64_t);
+                const acpi_sdt_header_t* xsdt =
+                    root_table_at(extended->xsdt_address,
+                                  "XSDT", sizeof(uint64_t));
+                if (xsdt)
+                {
+                    root = xsdt;
+                    entry_size = sizeof(uint64_t);
+                }
             }
         }
     }
 
-    const acpi_sdt_header_t* root_header =
-        (const acpi_sdt_header_t*)physical_pointer(
-            root_address, sizeof(acpi_sdt_header_t));
-    if (!root_header ||
-        root_header->length < sizeof(acpi_sdt_header_t) ||
-        root_header->length > ACPI_MAX_TABLE_SIZE)
+    if (!root)
         return NULL;
-    const acpi_sdt_header_t* root =
-        (const acpi_sdt_header_t*)physical_pointer(
-            root_address, root_header->length);
-    const char* signature =
-        entry_size == sizeof(uint64_t) ? "XSDT" : "RSDT";
-    if (!root || !table_valid(root, signature) ||
-        (root->length - sizeof(*root)) % entry_size != 0U)
-        return NULL;
-
     if (entry_size_out)
         *entry_size_out = entry_size;
     return root;

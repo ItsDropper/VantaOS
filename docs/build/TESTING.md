@@ -26,6 +26,21 @@ still checked by the normal VFS calls.
 
 The host regression test compiles the same `userspace/include/vanta/path.h` helper used by Terminal. It covers absolute and relative paths, repeated separators, `.` and `..` normalization, attempts to walk above root, invalid arguments, and output-buffer limits. It tests lexical normalization only; it does not prove that a path exists or that the filesystem grants access.
 
+## ACPI root-table discovery coverage
+
+The host regression compiles the production ACPI discovery code against a
+synthetic physical-memory map. It covers the legacy 20-byte RSDP checksum,
+ACPI 2.0+ extended RSDP checksums and variable lengths, valid RSDT/XSDT
+selection, and fallback to a valid RSDT when the extended checksum, length,
+XSDT physical pointer, XSDT signature/checksum, or XSDT entry alignment is
+invalid. It also verifies discovery fails closed when neither root table is
+valid. The same fixture exercises MADT/FADT/DSDT/SSDT discovery and high
+physical-address firmware aliases.
+
+This is host-side parser and mapping-contract evidence only. It does not prove
+that physical firmware tables are valid on any particular machine or that
+different UEFI implementations behave identically.
+
 ## Continuous integration
 
 Workflow: [`.github/workflows/build.yml`](../../.github/workflows/build.yml)

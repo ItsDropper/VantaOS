@@ -62,7 +62,8 @@ static int overlap(const partition_scan_entry_t *out, size_t n,
 static int append(partition_scan_entry_t *out, size_t cap, size_t *n,
                   uint64_t start, uint64_t length, uint8_t type,
                   partition_scheme_t scheme, const uint8_t *type_guid,
-                  const uint8_t *unique_guid, const char *name)
+                  const uint8_t *unique_guid, const uint8_t *mbr_signature,
+                  const char *name)
 {
     if (*n >= cap || *n >= PARTITION_SCAN_MAX) return 0;
     if (overlap(out, *n, start, length)) return -1;
@@ -73,6 +74,8 @@ static int append(partition_scan_entry_t *out, size_t cap, size_t *n,
         e->type_guid[i] = type_guid ? type_guid[i] : 0U;
         e->unique_guid[i] = unique_guid ? unique_guid[i] : 0U;
     }
+    for (size_t i = 0U; i < 4U; ++i)
+        e->mbr_disk_signature[i] = mbr_signature ? mbr_signature[i] : 0U;
     size_t i = 0U;
     if (name) while (i + 1U < sizeof(e->name) && name[i]) {
         e->name[i] = name[i]; ++i;
@@ -174,7 +177,7 @@ static partition_scan_status_t scan_gpt(partition_read_fn read, void *ctx,
         }
         name[pos] = '\0';
         int added = append(out, cap, &count, first, last - first + 1U, 0U,
-                           PARTITION_SCHEME_GPT, r, r + 16U, name);
+                           PARTITION_SCHEME_GPT, r, r + 16U, 0, name);
         if (added <= 0) return added < 0 ? PARTITION_SCAN_BAD_TABLE : PARTITION_SCAN_CAPACITY;
     }
     if (!count) return PARTITION_SCAN_NO_PARTITIONS;
@@ -190,6 +193,7 @@ static partition_scan_status_t scan_mbr(partition_read_fn read, void *ctx,
     if (!read_checked(read, ctx, disk, 0U, 1U, mbr)) return PARTITION_SCAN_IO_ERROR;
     if (mbr[510] != 0x55U || mbr[511] != 0xAAU) return PARTITION_SCAN_BAD_TABLE;
     size_t count = 0U; uint64_t ext_base = 0U, ext_length = 0U;
+    const uint8_t *mbr_signature = mbr + 440U;
     for (unsigned i = 0U; i < 4U; ++i) {
         const uint8_t *r = mbr + MBR_OFF + i * 16U;
         uint8_t type = r[4U]; uint64_t start = rd32(r + 8U), length = rd32(r + 12U);
@@ -199,7 +203,7 @@ static partition_scan_status_t scan_mbr(partition_read_fn read, void *ctx,
             if (ext_length) return PARTITION_SCAN_BAD_TABLE;
             ext_base = start; ext_length = length; continue;
         }
-        int added = append(out, cap, &count, start, length, type, PARTITION_SCHEME_MBR, 0, 0, 0);
+        int added = append(out, cap, &count, start, length, type, PARTITION_SCHEME_MBR, 0, 0, mbr_signature, 0);
         if (added <= 0) return added < 0 ? PARTITION_SCAN_BAD_TABLE : PARTITION_SCAN_CAPACITY;
     }
     if (ext_length) {
@@ -231,7 +235,7 @@ static partition_scan_status_t scan_mbr(partition_read_fn read, void *ctx,
         if (!type || extended_type(type) || !length || start <= current || start < ext_base ||
             start + length > ext_base + ext_length || !range_ok(start, length, disk))
             return PARTITION_SCAN_BAD_TABLE;
-        int added = append(out, cap, &count, start, length, type, PARTITION_SCHEME_MBR, 0, 0, 0);
+        int added = append(out, cap, &count, start, length, type, PARTITION_SCHEME_MBR, 0, 0, mbr_signature, 0);
         if (added <= 0) return added < 0 ? PARTITION_SCAN_BAD_TABLE : PARTITION_SCAN_CAPACITY;
         const uint8_t *link = ebr + MBR_OFF + 16U;
         uint8_t link_type = link[4U]; uint64_t relative = rd32(link + 8U);

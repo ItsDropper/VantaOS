@@ -1591,8 +1591,8 @@ int pci_enable_msi(const struct pci_device* device, uint8_t vector,
                             (uint16_t)(control & ~0x0001U)))
         return 0;
 
-    /* With per-vector masking, suppress delivery while programming the tuple. */
-    if (has_mask && !pci_write_config32(device, mask_offset, 0xFFFFFFFFU))
+    /* MME=0 selects only message zero; mask only its defined mask bit. */
+    if (has_mask && !pci_write_config32(device, mask_offset, 0x00000001U))
         return 0;
 
     address = 0xFEE00000U | (destination_apic_id << 12U);
@@ -1606,9 +1606,8 @@ int pci_enable_msi(const struct pci_device* device, uint8_t vector,
     if (!pci_write_config16(device, data_offset, message_data))
         return 0;
 
-    /* MME=0 permits exactly the base message; keep all unused vectors masked. */
-    if (has_mask &&
-        !pci_write_config32(device, mask_offset, 0xFFFFFFFEU))
+    /* MME=0 permits only message zero; unmask it and leave reserved bits zero. */
+    if (has_mask && !pci_write_config32(device, mask_offset, 0U))
         return 0;
 
     new_control = (uint16_t)((control & ~0x0071U) | 0x0001U);

@@ -537,90 +537,111 @@ static int submit_command(nvme_controller_t* c, int admin,
  * page remains allocated and untouched. Namespace objects remain registered;
  * the same queue IDs are recreated before the controller is made available.
  */
+
 static int nvme_recover_controller(nvme_controller_t* c)
 {
-    if (!c || !c->registers || c->queue_depth < 2U ||
-        !c->admin_submission.virtual_address ||
-        !c->admin_completion.virtual_address ||
-        !c->io_submission.virtual_address ||
-        !c->io_completion.virtual_address)
+    if(!c||!c->registers||c->queue_depth<2U||
+       !c->admin_submission.virtual_address||
+       !c->admin_completion.virtual_address||
+       !c->io_submission.virtual_address||
+       !c->io_completion.virtual_address)
         return 0;
 
-    c->failed = 1U;
-    c->initialized = 0U;
-    uint32_t cc = mmio_read32(c->registers, 0x14U);
-    if (cc & NVME_CC_EN)
-        mmio_write32(c->registers, 0x14U, cc & ~NVME_CC_EN);
-    if (!wait_ready(c, 0)) {
-        serial_write("VANTAOS_NVME_RECOVERY_QUIESCE_TIMEOUT\n");
+    __atomic_store_n(&c->failed,1U,__ATOMIC_RELEASE);
+    c->initialized=0U;
+    c->io_queue_ready=0U;
+    if(!nvme_disable_irq(c)) {
+        serial_write("VANTAOS_NVME_RECOVERY_MSI_DISABLE_FAIL\\n");
+        return 0;
+    }
+    uint32_t cc=mmio_read32(c->registers,0x14U);
+    if(cc&NVME_CC_EN)
+        mmio_write32(c->registers,0x14U,cc&~NVME_CC_EN);
+    if(!wait_ready(c,0)) {
+        serial_write("VANTAOS_NVME_RECOVERY_QUIESCE_TIMEOUT\\n");
         return 0;
     }
 
-    memset(c->admin_submission.virtual_address, 0, NVME_PAGE_SIZE);
-    memset(c->admin_completion.virtual_address, 0, NVME_PAGE_SIZE);
-    memset(c->io_submission.virtual_address, 0, NVME_PAGE_SIZE);
-    memset(c->io_completion.virtual_address, 0, NVME_PAGE_SIZE);
-    c->admin_tail = 0U;
-    c->admin_head = 0U;
-    c->admin_phase = 1U;
-    c->io_tail = 0U;
-    c->io_head = 0U;
-    c->io_phase = 1U;
-    c->next_command_id = 0U;
-    for (uint32_t i = 0U; i < NVME_IO_SLOTS; ++i) {
-        c->io_slots[i].active = 0U;
-        c->io_slots[i].completed = 0U;
-        c->io_slots[i].success = 0U;
-        c->io_slots[i].direct = 0U;
-        c->io_slots[i].page_count = 0U;
+    memset(c->admin_submission.virtual_address,0,NVME_PAGE_SIZE);
+    memset(c->admin_completion.virtual_address,0,NVME_PAGE_SIZE);
+    memset(c->io_submission.virtual_address,0,NVME_PAGE_SIZE);
+    memset(c->io_completion.virtual_address,0,NVME_PAGE_SIZE);
+    c->admin_tail=0U;
+    c->admin_head=0U;
+    c->admin_phase=1U;
+    c->io_tail=0U;
+    c->io_head=0U;
+    c->io_phase=1U;
+    c->next_command_id=0U;
+    c->sync_waiter_active=0U;
+    c->sync_waiter_completed=0U;
+    c->sync_waiter_success=0U;
+    c->sync_waiter_command_id=0U;
+    c->sync_waiter_result=0U;
+    for(uint32_t i=0U;i<NVME_IO_SLOTS;i++) {
+        c->io_slots[i].active=0U;
+        c->io_slots[i].completed=0U;
+        c->io_slots[i].success=0U;
+        c->io_slots[i].direct=0U;
+        c->io_slots[i].page_count=0U;
     }
 
-    mmio_write32(c->registers, 0x24U,
-                 ((uint32_t)(c->queue_depth - 1U) << 16) |
-                 (uint32_t)(c->queue_depth - 1U));
-    mmio_write64(c->registers, 0x28U, c->admin_submission.physical_address);
-    mmio_write64(c->registers, 0x30U, c->admin_completion.physical_address);
-    *c->admin_submission_doorbell = 0U;
-    *c->admin_completion_doorbell = 0U;
-    *c->io_submission_doorbell = 0U;
-    *c->io_completion_doorbell = 0U;
+    mmio_write32(c->registers,0x24U,
+        ((uint32_t)(c->queue_depth-1U)<<16)|
+        (uint32_t)(c->queue_depth-1U));
+    mmio_write64(c->registers,0x28U,c->admin_submission.physical_address);
+    mmio_write64(c->registers,0x30U,c->admin_completion.physical_address);
+    *c->admin_submission_doorbell=0U;
+    *c->admin_completion_doorbell=0U;
+    *c->io_submission_doorbell=0U;
+    *c->io_completion_doorbell=0U;
 
-    c->failed = 0U;
-    c->initialized = 1U;
-    mmio_write32(c->registers, 0x14U,
-                 NVME_CC_EN | (6U << 16) | (4U << 20));
-    if (!wait_ready(c, 1))
+    c->initialized=1U;
+    mmio_write32(c->registers,0x14U,
+                 NVME_CC_EN|(6U<<16)|(4U<<20));
+    if(!wait_ready(c,1))
         goto failed;
 
-    nvme_command_t create_cq = {0};
-    create_cq.opcode = NVME_ADMIN_CREATE_IO_CQ;
-    create_cq.prp1 = c->io_completion.physical_address;
-    create_cq.command_dword10 =
-        1U | ((uint32_t)(c->queue_depth - 1U) << 16);
-    create_cq.command_dword11 = 1U;
-    if (!submit_command(c, 1, &create_cq, 0))
+    /* Handler/vector is ready before the CQ advertises interrupt delivery. */
+    (void)nvme_configure_irq(c);
+    nvme_command_t create_cq={0};
+    create_cq.opcode=NVME_ADMIN_CREATE_IO_CQ;
+    create_cq.prp1=c->io_completion.physical_address;
+    create_cq.command_dword10=
+        1U|((uint32_t)(c->queue_depth-1U)<<16);
+    create_cq.command_dword11=1U;
+    if(c->msi_enabled)
+        create_cq.command_dword11|=(1U<<1)|((uint32_t)c->irq_vector<<16);
+    if(!submit_command(c,1,&create_cq,0))
         goto failed;
 
-    nvme_command_t create_sq = {0};
-    create_sq.opcode = NVME_ADMIN_CREATE_IO_SQ;
-    create_sq.prp1 = c->io_submission.physical_address;
-    create_sq.command_dword10 =
-        1U | ((uint32_t)(c->queue_depth - 1U) << 16);
-    create_sq.command_dword11 = 1U | (1U << 16);
-    if (!submit_command(c, 1, &create_sq, 0))
+    nvme_command_t create_sq={0};
+    create_sq.opcode=NVME_ADMIN_CREATE_IO_SQ;
+    create_sq.prp1=c->io_submission.physical_address;
+    create_sq.command_dword10=
+        1U|((uint32_t)(c->queue_depth-1U)<<16);
+    create_sq.command_dword11=1U|(1U<<16);
+    if(!submit_command(c,1,&create_sq,0))
         goto failed;
 
-    serial_write("VANTAOS_NVME_QUEUE_RECOVERY_OK\n");
+    c->io_queue_ready=1U;
+    __atomic_store_n(&c->failed,0U,__ATOMIC_RELEASE);
+    serial_write("VANTAOS_NVME_QUEUE_RECOVERY_OK\\n");
     return 1;
 
 failed:
-    c->failed = 1U;
-    c->initialized = 0U;
-    mmio_write32(c->registers, 0x14U, 0U);
-    if (!wait_ready(c, 0))
-        serial_write("VANTAOS_NVME_RECOVERY_DMA_RETAINED\n");
-    else
-        serial_write("VANTAOS_NVME_RECOVERY_RESTART_FAIL\n");
+    __atomic_store_n(&c->failed,1U,__ATOMIC_RELEASE);
+    c->initialized=0U;
+    c->io_queue_ready=0U;
+    (void)nvme_disable_irq(c);
+    mmio_write32(c->registers,0x14U,0U);
+    if(!wait_ready(c,0)) {
+        serial_write("VANTAOS_NVME_RECOVERY_DMA_RETAINED\\n");
+    } else {
+        if(!nvme_release_irq(c))
+            serial_write("VANTAOS_NVME_IRQ_RELEASE_FAIL\\n");
+        serial_write("VANTAOS_NVME_RECOVERY_RESTART_FAIL\\n");
+    }
     return 0;
 }
 

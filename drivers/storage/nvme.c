@@ -463,7 +463,7 @@ static int nvme_configure_irq(nvme_controller_t* c)
         return 0;
     }
     c->msi_enabled=1U;
-    serial_write("VANTAOS_NVME_MSI_ENABLED\\n");
+    serial_write("VANTAOS_NVME_MSI_ENABLED\n");
     return 1;
 }
 
@@ -781,7 +781,7 @@ static int nvme_wait_io_batch(nvme_controller_t* c,uint32_t pending,
     if(c->selftest_force_io_timeout) {
         c->selftest_force_io_timeout=0U;
         __atomic_store_n(&c->failed,1U,__ATOMIC_RELEASE);
-        serial_write("VANTAOS_NVME_SELFTEST_TIMEOUT_INJECTED\\n");
+        serial_write("VANTAOS_NVME_SELFTEST_TIMEOUT_INJECTED\n");
         return 0;
     }
 #endif
@@ -803,7 +803,7 @@ static int nvme_wait_io_batch(nvme_controller_t* c,uint32_t pending,
     }
     if(!nvme_io_batch_complete(c,pending)) {
         __atomic_store_n(&c->failed,1U,__ATOMIC_RELEASE);
-        serial_write("VANTAOS_NVME_IO_BATCH_TIMEOUT\\n");
+        serial_write("VANTAOS_NVME_IO_BATCH_TIMEOUT\n");
         return 0;
     }
     return 1;
@@ -832,7 +832,7 @@ static int nvme_wait_sync_completion(nvme_controller_t* c,int allow_halt,
     }
     if(!__atomic_load_n(&c->sync_waiter_completed,__ATOMIC_ACQUIRE)) {
         __atomic_store_n(&c->failed,1U,__ATOMIC_RELEASE);
-        serial_write("VANTAOS_NVME_IO_SYNC_TIMEOUT\\n");
+        serial_write("VANTAOS_NVME_IO_SYNC_TIMEOUT\n");
         return 0;
     }
     if(result)

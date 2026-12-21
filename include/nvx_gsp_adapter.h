@@ -80,6 +80,8 @@ typedef struct nvx_gsp_adapter_rm_progress {
 void nvx_gsp_adapter_capture_rm_progress(
     nvx_gsp_adapter_rm_progress_t *out,
     const nvx_gsp_rm_core_objects_t *objects);
+int nvx_gsp_adapter_rm_progress_complete(
+    const nvx_gsp_adapter_rm_progress_t *progress);
 
 typedef struct nvx_gsp_adapter_progress {
     uint8_t pci_found;

@@ -282,7 +282,7 @@ typedef struct nvx_gsp_rm_core_objects {
     uint8_t client_created;
     uint8_t device_created;
     uint8_t vaspace_created;
-    uint8_t in_flight_stage; /* nvx_gsp_rm_core_stage_t; nonzero blocks reuse/teardown. */
+    uint8_t in_flight_stage; /* create-stage blocks destroy; free-stage is resumed by destroy. */
     nvx_gsp_rmapi_result_t in_flight_operation;
     nvx_gsp_rm_core_operation_record_t operation[6]; /* create client/device/VA, then free VA/device/client */
 } nvx_gsp_rm_core_objects_t;

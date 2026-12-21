@@ -1036,7 +1036,7 @@ static void collect_boot_device_identity(
             for (UINTN i = 0U; i < signature_length; ++i)
                 boot_info->boot_device_signature[i] = signature[i];
             boot_info->flags |= VANTA_BOOT_FLAG_DEVICE_IDENTITY_VALID;
-            serial_write("VANTAOS_UEFI_BOOT_DEVICE_IDENTITY_READY\\n");
+            serial_write("VANTAOS_UEFI_BOOT_DEVICE_IDENTITY_READY\n");
             return;
         }
         node = NextDevicePathNode(node);

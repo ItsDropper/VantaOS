@@ -20,6 +20,8 @@ static unsigned read_calls;
 static uint8_t valid_mbr[512];
 static uint8_t gpt_disk[128U * 512U];
 
+static void write_u32(uint8_t *out, uint32_t value);
+
 static uint32_t test_crc(const uint8_t *data, size_t length)
 {
     uint32_t crc = 0xFFFFFFFFU;

@@ -187,6 +187,7 @@ int main(void)
     /* MBR identity uses the disk signature plus partition start/size. */
     initialize_devices();
     devices[0].partition_scheme = PARTITION_SCHEME_MBR;
+    devices[0].partition_type = 0xEFU;
     devices[0].partition_start_lba = 40U;
     devices[0].partition_size_lba = TEST_SECTORS;
     devices[0].partition_mbr_disk_signature[0] = 0x12U;

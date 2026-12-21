@@ -693,7 +693,7 @@ static int try_direct_dma(nvme_controller_t* c, nvme_io_slot_t* io,
     return 1;
 }
 
-static void prepare_io_command(nvme_controller_t* c, nvme_namespace_t* ns,
+static int prepare_io_command(nvme_controller_t* c, nvme_namespace_t* ns,
                                nvme_io_slot_t* io, uint64_t lba,
                                uint32_t sectors, size_t byte_offset,
                                void* user_buffer, int write)
@@ -713,11 +713,8 @@ static void prepare_io_command(nvme_controller_t* c, nvme_namespace_t* ns,
         ++c->bounce_dma_commands;
     if (!io->direct) {
         page_count = (uint32_t)((bytes + NVME_PAGE_SIZE - 1U) / NVME_PAGE_SIZE);
-        if (!page_count || page_count > NVME_MAX_TRANSFER_PAGES) {
-            c->failed = 1U;
-            io->active = 0U;
-            return;
-        }
+        if (!page_count || page_count > NVME_MAX_TRANSFER_PAGES)
+            return 0;
         for (uint32_t i = 0; i < NVME_MAX_TRANSFER_PAGES; ++i) list[i] = 0U;
         uint8_t* user = (uint8_t*)user_buffer + byte_offset;
         size_t remaining = bytes;
@@ -757,6 +754,7 @@ static void prepare_io_command(nvme_controller_t* c, nvme_namespace_t* ns,
         (volatile nvme_command_t*)c->io_submission.virtual_address;
     queue[c->io_tail] = command;
     c->io_tail = (uint16_t)((c->io_tail + 1U) % c->queue_depth);
+    return 1;
 }
 static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
 {

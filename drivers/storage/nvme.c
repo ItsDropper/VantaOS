@@ -494,7 +494,7 @@ static int nvme_release_irq(nvme_controller_t* c)
 static void nvme_transfer_lock(nvme_controller_t* c)
 {
     for(;;) {
-        if(!__atomic_exchange_n(&c->io_transfer_busy,1U,__ATOMIC_ACQUIRE))
+        if(!__atomic_exchange_n(&c->io_transfer_busy,(uint8_t)1U,__ATOMIC_ACQUIRE))
             return;
         uint64_t flags;
         __asm__ volatile("pushfq; popq %0":"=r"(flags)::"memory","cc");
@@ -507,7 +507,7 @@ static void nvme_transfer_lock(nvme_controller_t* c)
 
 static void nvme_transfer_unlock(nvme_controller_t* c)
 {
-    __atomic_store_n(&c->io_transfer_busy,0U,__ATOMIC_RELEASE);
+    __atomic_store_n(&c->io_transfer_busy,(uint8_t)0U,__ATOMIC_RELEASE);
 }
 
 static int submit_command(nvme_controller_t* c, int admin,

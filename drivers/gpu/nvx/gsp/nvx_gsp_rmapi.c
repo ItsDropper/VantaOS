@@ -173,9 +173,13 @@ nvx_gsp_rmapi_status_t nvx_gsp_rmapi_wait(
             manager,&operation->handle,&result);
         if(queried==NVX_GSP_RPC_COMPLETE) {
             uint32_t remote_status=UINT32_MAX;
+            nvx_gsp_rmapi_status_t decoded;
             operation->response_size=result.response_size;
-            return nvx_gsp_rmapi_decode_status(operation,response,
+            operation->remote_status=UINT32_MAX;
+            decoded=nvx_gsp_rmapi_decode_status(operation,response,
                 result.response_size,&remote_status);
+            operation->remote_status=remote_status;
+            return decoded;
         }
         if(queried==NVX_GSP_RPC_FAILED||queried==NVX_GSP_RPC_DEVICE_LOST)
             return NVX_GSP_RMAPI_RPC_ERROR;
@@ -451,8 +455,16 @@ static nvx_gsp_rmapi_status_t finish_sync(
      * Release succeeds only after completion; on timeout it is deliberately
      * not attempted because an in-flight reply can still arrive later.
      */
-    if(status!=NVX_GSP_RMAPI_TIMEOUT&&out->handle.valid)
-        (void)nvx_gsp_rpc_release(manager,&out->handle);
+    /*
+     * Only a decoded success or remote RM rejection has a known outcome.
+     * Keep the RPC handle for timeout, transport/device loss, or malformed
+     * replies so the caller can resume or quarantine the uncertain operation.
+     */
+    if((status==NVX_GSP_RMAPI_OK||status==NVX_GSP_RMAPI_REMOTE_ERROR)&&
+       out->handle.valid) {
+        if(nvx_gsp_rpc_release(manager,&out->handle)!=NVX_GSP_RPC_OK)
+            return NVX_GSP_RMAPI_RPC_ERROR;
+    }
     return status;
 }
 

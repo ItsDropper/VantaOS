@@ -1526,6 +1526,111 @@ int pci_find_capability(const struct pci_device *device, uint8_t capability_id,
     return 0;
 }
 
+
+/*
+ * Program a single MSI message for the caller's already-registered vector.
+ * MSI-X takes precedence when enabled. We use fixed delivery, physical
+ * destination mode, edge triggering, and one message (MME=0).
+ *
+ * Failure is fail-closed: once the existing MSI Enable bit is cleared, no
+ * subsequent error path re-enables the device with partially updated fields.
+ */
+int pci_enable_msi(const struct pci_device* device, uint8_t vector,
+                   uint32_t destination_apic_id)
+{
+    uint8_t msi_offset = 0U;
+    uint8_t msix_offset = 0U;
+    uint16_t control;
+    uint16_t new_control;
+    uint8_t data_offset;
+    uint8_t address_upper_offset = 0U;
+    uint8_t mask_offset = 0U;
+    uint32_t address;
+    int is_64bit;
+    int has_mask;
+
+    if (!device || vector < 0x40U || vector > 0xDFU ||
+        vector == 0x80U || destination_apic_id >= 0xFFU)
+        return 0;
+
+    if (!pci_find_capability(device, 0x05U, &msi_offset))
+        return 0;
+
+    /* An enabled MSI-X table owns this device's interrupt delivery. */
+    if (pci_find_capability(device, 0x11U, &msix_offset)) {
+        uint16_t msix_control = pci_read_config16(
+            device, (uint8_t)(msix_offset + 2U));
+        if (msix_control == 0xFFFFU || (msix_control & 0x8000U) != 0U)
+            return 0;
+    }
+
+    control = pci_read_config16(device, (uint8_t)(msi_offset + 2U));
+    if (control == 0xFFFFU)
+        return 0;
+
+    is_64bit = (control & 0x0080U) != 0U;
+    has_mask = (control & 0x0100U) != 0U;
+
+    if (is_64bit) {
+        if (msi_offset > 0xF0U)
+            return 0;
+        address_upper_offset = (uint8_t)(msi_offset + 8U);
+        data_offset = (uint8_t)(msi_offset + 12U);
+        mask_offset = (uint8_t)(msi_offset + 16U);
+    } else {
+        if (msi_offset > 0xF4U)
+            return 0;
+        data_offset = (uint8_t)(msi_offset + 8U);
+        mask_offset = (uint8_t)(msi_offset + 12U);
+    }
+    if (has_mask && mask_offset > 0xFCU)
+        return 0;
+
+    /* Stop any firmware-configured MSI before touching message registers. */
+    if (!pci_write_config16(device, (uint8_t)(msi_offset + 2U),
+                            (uint16_t)(control & ~0x0001U)))
+        return 0;
+
+    /* MME=0 selects only message zero; mask only its defined mask bit. */
+    if (has_mask && !pci_write_config32(device, mask_offset, 0x00000001U))
+        return 0;
+
+    address = 0xFEE00000U | (destination_apic_id << 12U);
+    if (!pci_write_config32(device, (uint8_t)(msi_offset + 4U), address))
+        return 0;
+    if (is_64bit &&
+        !pci_write_config32(device, address_upper_offset, 0U))
+        return 0;
+    /* x86 MSI uses edge-triggered delivery with the level field asserted. */
+    const uint16_t message_data = (uint16_t)(0x4000U | vector);
+    if (!pci_write_config16(device, data_offset, message_data))
+        return 0;
+
+    /* MME=0 permits only message zero; unmask it and leave reserved bits zero. */
+    if (has_mask && !pci_write_config32(device, mask_offset, 0U))
+        return 0;
+
+    new_control = (uint16_t)((control & ~0x0071U) | 0x0001U);
+    return pci_write_config16(device, (uint8_t)(msi_offset + 2U),
+                              new_control);
+}
+
+int pci_disable_msi(const struct pci_device* device)
+{
+    uint8_t msi_offset = 0U;
+    uint16_t control;
+
+    if (!device || !pci_find_capability(device, 0x05U, &msi_offset))
+        return 0;
+    control = pci_read_config16(device, (uint8_t)(msi_offset + 2U));
+    if (control == 0xFFFFU)
+        return 0;
+    if ((control & 0x0001U) == 0U)
+        return 1;
+    return pci_write_config16(device, (uint8_t)(msi_offset + 2U),
+                              (uint16_t)(control & ~0x0001U));
+}
+
 #ifndef PCI_TEST
 static void pci_ensure_mcfg(void)
 {

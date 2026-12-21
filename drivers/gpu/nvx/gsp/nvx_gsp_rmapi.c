@@ -276,8 +276,11 @@ nvx_gsp_rmapi_status_t nvx_gsp_rm_map_memory_dma_sync(
     if(s!=NVX_GSP_RMAPI_OK)return s;
     s=nvx_gsp_rmapi_wait(manager,out,scratch,scratch_size,response,
         response_capacity,timeout_ms,poll_interval_ms,delay_ms,delay_context);
-    if(s==NVX_GSP_RMAPI_TIMEOUT)return s;
-    (void)nvx_gsp_rpc_release(manager,&out->handle);
+    if(s!=NVX_GSP_RMAPI_OK&&s!=NVX_GSP_RMAPI_REMOTE_ERROR)
+        return s; /* ambiguous outcome: preserve the caller's live handle */
+    if(out->handle.valid&&
+       nvx_gsp_rpc_release(manager,&out->handle)!=NVX_GSP_RPC_OK)
+        return NVX_GSP_RMAPI_RPC_ERROR;
     if(s!=NVX_GSP_RMAPI_OK)return s;
     return nvx_gsp_rm_map_memory_dma_result(out,response,out->response_size,
                                              out_dma_offset);
@@ -297,8 +300,11 @@ nvx_gsp_rmapi_status_t nvx_gsp_rm_unmap_memory_dma_sync(
     if(s!=NVX_GSP_RMAPI_OK)return s;
     s=nvx_gsp_rmapi_wait(manager,out,scratch,scratch_size,response,
         response_capacity,timeout_ms,poll_interval_ms,delay_ms,delay_context);
-    if(s!=NVX_GSP_RMAPI_TIMEOUT)
-        (void)nvx_gsp_rpc_release(manager,&out->handle);
+    if(s==NVX_GSP_RMAPI_OK||s==NVX_GSP_RMAPI_REMOTE_ERROR) {
+        if(out->handle.valid&&
+           nvx_gsp_rpc_release(manager,&out->handle)!=NVX_GSP_RPC_OK)
+            return NVX_GSP_RMAPI_RPC_ERROR;
+    }
     return s;
 }
 

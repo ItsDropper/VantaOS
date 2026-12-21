@@ -61,15 +61,18 @@ static int overlap(const partition_scan_entry_t *out, size_t n,
 }
 static int append(partition_scan_entry_t *out, size_t cap, size_t *n,
                   uint64_t start, uint64_t length, uint8_t type,
-                  partition_scheme_t scheme, const uint8_t *guid,
-                  const char *name)
+                  partition_scheme_t scheme, const uint8_t *type_guid,
+                  const uint8_t *unique_guid, const char *name)
 {
     if (*n >= cap || *n >= PARTITION_SCAN_MAX) return 0;
     if (overlap(out, *n, start, length)) return -1;
     partition_scan_entry_t *e = &out[*n];
     e->start_lba = start; e->sector_count = length;
     e->mbr_type = type; e->scheme = (uint8_t)scheme;
-    for (size_t i = 0U; i < 16U; ++i) e->type_guid[i] = guid ? guid[i] : 0U;
+    for (size_t i = 0U; i < 16U; ++i) {
+        e->type_guid[i] = type_guid ? type_guid[i] : 0U;
+        e->unique_guid[i] = unique_guid ? unique_guid[i] : 0U;
+    }
     size_t i = 0U;
     if (name) while (i + 1U < sizeof(e->name) && name[i]) {
         e->name[i] = name[i]; ++i;
@@ -171,7 +174,7 @@ static partition_scan_status_t scan_gpt(partition_read_fn read, void *ctx,
         }
         name[pos] = '\0';
         int added = append(out, cap, &count, first, last - first + 1U, 0U,
-                           PARTITION_SCHEME_GPT, r, name);
+                           PARTITION_SCHEME_GPT, r, r + 16U, name);
         if (added <= 0) return added < 0 ? PARTITION_SCAN_BAD_TABLE : PARTITION_SCAN_CAPACITY;
     }
     if (!count) return PARTITION_SCAN_NO_PARTITIONS;
@@ -196,7 +199,7 @@ static partition_scan_status_t scan_mbr(partition_read_fn read, void *ctx,
             if (ext_length) return PARTITION_SCAN_BAD_TABLE;
             ext_base = start; ext_length = length; continue;
         }
-        int added = append(out, cap, &count, start, length, type, PARTITION_SCHEME_MBR, 0, 0);
+        int added = append(out, cap, &count, start, length, type, PARTITION_SCHEME_MBR, 0, 0, 0);
         if (added <= 0) return added < 0 ? PARTITION_SCAN_BAD_TABLE : PARTITION_SCAN_CAPACITY;
     }
     if (ext_length) {

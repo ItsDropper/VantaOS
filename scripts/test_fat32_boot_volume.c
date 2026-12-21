@@ -20,10 +20,11 @@
     { 0x28U, 0x73U, 0x2AU, 0xC1U, 0x1FU, 0xF8U, 0xD2U, 0x11U, \
       0xBAU, 0x4BU, 0x00U, 0xA0U, 0xC9U, 0x3EU, 0xC9U, 0x3BU }
 
-static uint8_t images[2][TEST_SECTORS * TEST_SECTOR_SIZE];
-static block_device_t devices[2];
-static block_device_t *enumeration[2];
+static uint8_t images[3][TEST_SECTORS * TEST_SECTOR_SIZE];
+static block_device_t devices[3];
+static block_device_t *enumeration[3];
 static device_t test_parent_disk;
+static device_t test_other_parent_disk;
 static vanta_boot_info_t boot_info;
 
 const vanta_boot_info_t *kernel_get_boot_info(void)
@@ -38,12 +39,12 @@ void serial_write(const char *text)
 
 uint32_t block_device_count(void)
 {
-    return 2U;
+    return 3U;
 }
 
 block_device_t *block_device_get(uint32_t index)
 {
-    return index < 2U ? enumeration[index] : NULL;
+    return index < 3U ? enumeration[index] : NULL;
 }
 
 block_status_t block_device_read(block_device_t *device, uint64_t lba,
@@ -53,8 +54,9 @@ block_status_t block_device_read(block_device_t *device, uint64_t lba,
         (uint64_t)count > TEST_SECTORS - lba)
         return BLOCK_STATUS_INVALID;
     unsigned index = device == &devices[0] ? 0U :
-                     device == &devices[1] ? 1U : 2U;
-    if (index >= 2U)
+                     device == &devices[1] ? 1U :
+                     device == &devices[2] ? 2U : 3U;
+    if (index >= 3U)
         return BLOCK_STATUS_INVALID;
     memcpy(buffer, &images[index][(size_t)lba * TEST_SECTOR_SIZE],
            (size_t)count * TEST_SECTOR_SIZE);
@@ -117,16 +119,19 @@ static void initialize_devices(void)
     static const uint8_t esp_guid[16] = ESP_GUID;
     memset(devices, 0, sizeof(devices));
     memset(&test_parent_disk, 0, sizeof(test_parent_disk));
+    memset(&test_other_parent_disk, 0, sizeof(test_other_parent_disk));
     memset(&boot_info, 0, sizeof(boot_info));
     make_volume(0U, 2U);
     make_volume(1U, 3U);
+    make_volume(2U, 4U);
 
-    for (unsigned i = 0U; i < 2U; ++i)
+    for (unsigned i = 0U; i < 3U; ++i)
     {
         devices[i].sector_count = TEST_SECTORS;
         devices[i].sector_size = TEST_SECTOR_SIZE;
         devices[i].flags = BLOCK_DEVICE_PARTITION;
-        devices[i].parent_device = &test_parent_disk;
+        devices[i].parent_device = i == 2U ? &test_other_parent_disk :
+                                                &test_parent_disk;
         devices[i].partition_scheme = PARTITION_SCHEME_GPT;
         devices[i].partition_start_lba = 40U + i * 200U;
         devices[i].partition_size_lba = TEST_SECTORS;
@@ -136,10 +141,11 @@ static void initialize_devices(void)
             memset(devices[i].partition_type_guid, 0xAA, 16U);
         for (unsigned j = 0U; j < 16U; ++j)
             devices[i].partition_unique_guid[j] =
-                (uint8_t)((i == 0U ? 0xA0U : 0xB0U) + j);
+                (uint8_t)((i == 0U ? 0xA0U : i == 1U ? 0xB0U : 0xC0U) + j);
     }
     enumeration[0] = &devices[0];
     enumeration[1] = &devices[1];
+    enumeration[2] = &devices[2];
     boot_info.magic = VANTA_BOOT_INFO_MAGIC;
     boot_info.struct_size = sizeof(boot_info);
     boot_info.version = VANTA_BOOT_INFO_VERSION;
@@ -163,7 +169,8 @@ int main(void)
     assert(fat32_root_cluster() == 3U);
 
     enumeration[0] = &devices[1];
-    enumeration[1] = &devices[0];
+    enumeration[1] = &devices[2];
+    enumeration[2] = &devices[0];
     fat32_initialize();
     assert(fat32_is_mounted());
     assert(fat32_root_cluster() == 3U);
@@ -185,13 +192,17 @@ int main(void)
     /* MBR uses disk signature + extent to identify the ESP, then its
        non-ESP sibling is selected as the installed data volume. */
     initialize_devices();
-    for (unsigned i = 0U; i < 2U; ++i)
+    for (unsigned i = 0U; i < 3U; ++i)
     {
         devices[i].partition_scheme = PARTITION_SCHEME_MBR;
-        devices[i].partition_mbr_disk_signature[0] = 0x12U;
-        devices[i].partition_mbr_disk_signature[1] = 0x34U;
-        devices[i].partition_mbr_disk_signature[2] = 0x56U;
-        devices[i].partition_mbr_disk_signature[3] = 0x78U;
+        devices[i].partition_mbr_disk_signature[0] =
+            i == 2U ? 0x9AU : 0x12U;
+        devices[i].partition_mbr_disk_signature[1] =
+            i == 2U ? 0xBCU : 0x34U;
+        devices[i].partition_mbr_disk_signature[2] =
+            i == 2U ? 0xDEU : 0x56U;
+        devices[i].partition_mbr_disk_signature[3] =
+            i == 2U ? 0xF0U : 0x78U;
     }
     devices[0].partition_type = 0xEFU;
     devices[1].partition_type = 0x07U;

@@ -27,3 +27,11 @@ Headers have not been moved: tests, platform code, and other subsystems consume 
 - Cross-subsystem contracts belong in public headers under `include/`; avoid including a sibling implementation `.c` file.
 
 This is an organizational refactor, not a claim of complete NVIDIA hardware support. All synthetic tests remain software evidence only.
+
+## GSP hardware-validation boundary
+
+The kernel hardware-validation runner now has an implementation for stage 6: it creates an RM root client, device, and VA space through the adapter-owned RPC session, and records each allocation's local completion status, remote RM status, and response size. Stage 12 destroys VA space, device, and root client before SEC2/GSP quiescence.
+
+The adapter owns the RM object state and the stable scratch/response buffers for every in-flight operation. A timeout or ambiguous reply retains its RPC handle; teardown resumes that same operation and refuses platform quiescence or DMA reclamation while the outcome remains uncertain.
+
+This is implementation and host-test evidence, not proof of physical GPU support. A logged run on a physical GA106/RTX 3060 is still required. Stages 7-11 (GPU-visible memory, channel, submission, GPU-produced completion, and independent data verification) remain unimplemented or host-tested only.

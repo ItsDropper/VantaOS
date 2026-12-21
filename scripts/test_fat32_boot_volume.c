@@ -175,6 +175,12 @@ int main(void)
     assert(fat32_is_mounted());
     assert(fat32_root_cluster() == 3U);
 
+    /* A second valid non-ESP sibling on the same disk is ambiguous. */
+    devices[2].parent_device = &test_parent_disk;
+    fat32_initialize();
+    assert(!fat32_is_mounted());
+    devices[2].parent_device = &test_other_parent_disk;
+
     /* A stale identity must not fall back to another disk or partition. */
     boot_info.boot_device_partition_start_lba = 900U;
     fat32_initialize();

@@ -296,6 +296,10 @@ static int wait_completion(nvme_controller_t* c, int admin,
                                        &last_ms, &stalled_spins))
             break;
 
+        if (!nvme_completion_cursor_valid(*head, *phase, c->queue_depth)) {
+            c->failed = 1U;
+            return 0;
+        }
         nvme_completion_t completion;
         uint16_t status_phase = queue[*head].status_phase;
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
@@ -625,6 +629,11 @@ static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
             return 0;
         }
 
+        if (!nvme_completion_cursor_valid(c->io_head, c->io_phase,
+                                         c->queue_depth)) {
+            c->failed = 1U;
+            return 0;
+        }
         nvme_completion_t completion;
         uint16_t status_phase = queue[c->io_head].status_phase;
         __atomic_thread_fence(__ATOMIC_ACQUIRE);

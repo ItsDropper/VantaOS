@@ -391,6 +391,11 @@ void kernel_platform_selftest(void)
     serial_write(tlb_shootdown_ok ?
         "VANTAOS_TLB_SHOOTDOWN_OK\n" :
         "VANTAOS_TLB_SHOOTDOWN_FAIL\n");
+    int tlb_pending_service_ok =
+        paging_tlb_shootdown_selftest_pending_service();
+    serial_write(tlb_pending_service_ok ?
+        "VANTAOS_TLB_PENDING_SERVICE_OK\n" :
+        "VANTAOS_TLB_PENDING_SERVICE_FAIL\n");
     address_space_lifecycle_probe();
     user_mapping_probe();
     unpublished_image_cleanup_probe();

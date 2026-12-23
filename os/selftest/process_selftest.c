@@ -700,17 +700,24 @@ void os_selftest_pump_gui_wait_probe(void)
 
     uint32_t attempts = __atomic_add_fetch(
         &gui_wait_probe_injection_attempts, 1U, __ATOMIC_ACQ_REL);
+    if (__atomic_exchange_n(&gui_wait_probe_event_injected, 1U,
+                            __ATOMIC_ACQ_REL) != 0U)
+        return;
+
     const vanta_gui_event_t event = {
         GUI_WAIT_PROBE_EVENT_TYPE, 0, 0, GUI_WAIT_PROBE_EVENT_VALUE, 0U
     };
     int queued = gui_server_test_queue_event(pid, window, &event);
-    if (queued == 1)
-        __atomic_store_n(&gui_wait_probe_event_injected, 1U,
+    if (queued != 1)
+    {
+        /* Reopen the retry gate if the queue was full; the flag is set before
+           enqueue so a successful wake cannot race the coordinator's check. */
+        __atomic_store_n(&gui_wait_probe_event_injected, 0U,
                          __ATOMIC_RELEASE);
-    else if (queued < 0 || attempts >= 64U)
-        __atomic_store_n(&gui_wait_probe_injection_failed, 1U,
-                         __ATOMIC_RELEASE);
-    /* A full queue is transient: leave the injected flag clear and retry. */
+        if (queued < 0 || attempts >= 64U)
+            __atomic_store_n(&gui_wait_probe_injection_failed, 1U,
+                             __ATOMIC_RELEASE);
+    }
 }
 
 static void gui_dead_owner_cleanup_probe(void)

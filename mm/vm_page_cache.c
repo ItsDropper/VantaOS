@@ -9,7 +9,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifndef VM_PAGE_CACHE_PHYSICAL_LIMIT
 #define VM_PAGE_CACHE_PHYSICAL_LIMIT 0x40000000ULL
+#endif
 
 typedef struct vm_page_cache_entry {
     struct vm_page_cache_entry* next;

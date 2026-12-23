@@ -160,6 +160,17 @@ static void initialize_devices(void)
 
 int main(void)
 {
+    assert(vanta_boot_device_identity_scheme_from_efi_types(
+               1U, 1U) == VANTA_BOOT_DEVICE_IDENTITY_MBR);
+    assert(vanta_boot_device_identity_scheme_from_efi_types(
+               2U, 2U) == VANTA_BOOT_DEVICE_IDENTITY_GPT);
+    assert(vanta_boot_device_identity_scheme_from_efi_types(
+               1U, 2U) == VANTA_BOOT_DEVICE_IDENTITY_NONE);
+    assert(vanta_boot_device_identity_scheme_from_efi_types(
+               2U, 1U) == VANTA_BOOT_DEVICE_IDENTITY_NONE);
+    assert(vanta_boot_device_identity_scheme_from_efi_types(
+               0U, 0U) == VANTA_BOOT_DEVICE_IDENTITY_NONE);
+
     initialize_devices();
 
     /* Firmware identifies the ESP, but installed system data lives on its

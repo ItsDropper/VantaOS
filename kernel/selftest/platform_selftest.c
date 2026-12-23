@@ -401,9 +401,8 @@ void kernel_platform_selftest(void)
     storage_framework_selftest();
     (void)user_mode_selftest_run();
 }
-#endif
-
 void kernel_heap_selftest(void)
 {
     kernel_heap_shared_mapping_probe();
 }
+#endif

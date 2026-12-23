@@ -6,6 +6,7 @@
  */
 
 #include "selftest.h"
+#include "heap.h"
 
 #include <stdint.h>
 #include "cpu_local.h"
@@ -84,6 +85,82 @@ static void kernel_mapping_probe(void)
     serial_write(ok ?
         "VANTAOS_KERNEL_MAPPING_GUARDS_OK\n" :
         "VANTAOS_KERNEL_MAPPING_GUARDS_FAIL\n");
+}
+
+static void kernel_heap_shared_mapping_probe(void)
+{
+    const uintptr_t probe_address =
+        (uintptr_t)HEAP_VIRTUAL_BASE + (uintptr_t)HEAP_MAX_SIZE - PAGE_SIZE;
+    void* frame = pmm_alloc_block();
+    paging_address_space_t* space = paging_create_address_space();
+    uint64_t physical = frame ?
+        paging_virtual_to_physical((uintptr_t)frame, PAGE_SIZE) : UINT64_MAX;
+    int mapped = 0;
+    int unmapped = 0;
+    int ok = frame != NULL && space != NULL &&
+             physical != UINT64_MAX &&
+             paging_get_physical(probe_address) == 0U;
+
+    if (ok)
+    {
+        paging_switch_address_space(space);
+        ok = paging_get_current_address_space() == space;
+        mapped = paging_map_kernel_heap_page(probe_address,
+                                              (uintptr_t)physical);
+        ok = mapped && ok;
+        if (mapped)
+        {
+            volatile uint64_t* probe =
+                (volatile uint64_t*)probe_address;
+            *probe = 0x56414E5441484541ULL;
+            ok = *probe == 0x56414E5441484541ULL && ok;
+        }
+
+        size_t heap_before = heap_get_total_size();
+        size_t free_before = heap_get_free_size();
+        if (free_before <= HEAP_MAX_SIZE - PAGE_SIZE)
+        {
+            size_t request = free_before + PAGE_SIZE;
+            void* allocation = kmalloc(request);
+            size_t heap_after = heap_get_total_size();
+            ok = allocation != NULL && heap_after > heap_before && ok;
+            if (allocation)
+            {
+                volatile uint8_t* bytes = (volatile uint8_t*)allocation;
+                bytes[0] = 0x5AU;
+                bytes[request - 1U] = 0xA5U;
+                ok = bytes[0] == 0x5AU &&
+                     bytes[request - 1U] == 0xA5U && ok;
+                kfree(allocation);
+            }
+        }
+        else
+            ok = 0;
+
+        paging_switch_address_space(paging_get_kernel_address_space());
+        if (mapped)
+        {
+            ok = paging_get_physical(probe_address) ==
+                 (uintptr_t)physical && ok;
+            paging_unmap_page(probe_address);
+            unmapped = paging_get_physical(probe_address) == 0U;
+            ok = unmapped && ok;
+        }
+    }
+
+    if (space)
+    {
+        if (paging_get_current_address_space() == space)
+            paging_switch_address_space(paging_get_kernel_address_space());
+        ok = paging_destroy_address_space(space) && ok;
+    }
+    /* Never free a frame while a test mapping might still reference it. */
+    if (frame && (!mapped || unmapped))
+        pmm_free_block(frame);
+
+    serial_write(ok ?
+        "VANTAOS_KERNEL_HEAP_SHARED_MAPPING_OK\n" :
+        "VANTAOS_KERNEL_HEAP_SHARED_MAPPING_FAIL\n");
 }
 
 static void unpublished_image_cleanup_probe(void)
@@ -308,6 +385,7 @@ void kernel_platform_selftest(void)
     spinlock_primitive_probe();
     high_memory_allocator_probe();
     kernel_mapping_probe();
+    kernel_heap_shared_mapping_probe();
     int tlb_shootdown_ok = paging_tlb_shootdown(
         paging_get_kernel_address_space(), (uintptr_t)0xC0000000ULL);
     serial_write(tlb_shootdown_ok ?

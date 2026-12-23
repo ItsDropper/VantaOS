@@ -82,6 +82,12 @@ Notes writes the full document to a sibling `.VANTA-TMP` file and checks all wri
 
 CI compiles the same URL parser, response-header parser, and body-framing state machine used by the terminal downloader into host-side tests. The URL tests cover the downloader's expanded 383-byte request-path bound; response tests reject ambiguous or malformed framing, unsupported transfer encodings, and oversized lengths; body tests cover exact-length completion without EOF, EOF-delimited bodies, declared-length mismatches, the 8 MiB policy boundary, and 32-bit byte-counter overflow. These tests are deterministic parser/state-machine coverage, not a live network download test. The kernel download path still requires an end-to-end test against a controlled HTTP peer.
 
+## Exception-frame layout and interrupted stack pointer
+
+The host-only `scripts/test_exception_frame.c` regression checks the C exception-frame offsets against the x86-64 entry contract and exercises both privilege cases. With the current IDT's IST index set to zero, a same-privilege exception does not have a hardware-saved old RSP; the interrupted RSP is the address immediately after the saved RIP/CS/RFLAGS frame. A ring-3 exception changes privilege stacks, so the CPU saves the old RSP in the frame. Panic serial output and the graphical fault trace use the same helper, preventing the unused ring-0 slot from being misreported and ensuring ring-3 traces show the actual user RSP.
+
+This is a layout/decoder regression, not a guard-page or kernel-stack-overflow test. Enabling IST on an exception gate requires revisiting this contract because IST stack switches also save the previous RSP/SS.
+
 ## Runtime assertions
 
 | Marker | What it establishes |

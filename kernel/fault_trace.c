@@ -86,7 +86,7 @@ static void draw_execution_context(
     draw_field(x, y + 16, "RIP", frame->rip);
     draw_field(x, y + 32, "CS", frame->cs);
     draw_field(x, y + 48, "RFLAGS", frame->rflags);
-    draw_field(x, y + 64, "INTERRUPTED RSP", (uintptr_t)frame + 19U * sizeof(uint64_t));
+    draw_field(x, y + 64, "INTERRUPTED RSP", exception_frame_interrupted_rsp(frame));
     draw_field(x, y + 80, "RAX", frame->rax);
     draw_field(x, y + 96, "RBX", frame->rbx);
     draw_field(x, y + 112, "RCX", frame->rcx);
@@ -290,7 +290,7 @@ static void draw_raw_frame(
     draw_field(x, y + 16, "RDI", frame->rdi);
     draw_field(x, y + 32, "RSI", frame->rsi);
     draw_field(x, y + 48, "RBP", frame->rbp);
-    draw_field(x, y + 64, "RSP", (uintptr_t)frame + 19U * sizeof(uint64_t));
+    draw_field(x, y + 64, "RSP", exception_frame_interrupted_rsp(frame));
     draw_field(x, y + 80, "RBX", frame->rbx);
     draw_field(x, y + 96, "RDX", frame->rdx);
     draw_field(x, y + 112, "RCX", frame->rcx);
@@ -324,7 +324,7 @@ static void draw_stack_summary(
     draw_field(
         x, y + 32,
         "INTERRUPTED RSP",
-        (uintptr_t)frame + 19U * sizeof(uint64_t)
+        exception_frame_interrupted_rsp(frame)
     );
 }
 

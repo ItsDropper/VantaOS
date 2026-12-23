@@ -483,9 +483,19 @@ int paging_map_page(uintptr_t virtual_address, uintptr_t physical_address)
 {
     uint64_t saved_flags = paging_lock_acquire();
     if ((virtual_address % PAGE_SIZE) != 0 ||
-        (physical_address % PAGE_SIZE) != 0 ||
-        paging_current() != &kernel_address_space)
+        (physical_address % PAGE_SIZE) != 0)
     {
+#ifdef VANTAOS_SELF_TEST
+        serial_write("VANTAOS_PAGING_MAP_FAIL_ALIGNMENT\n");
+#endif
+        paging_lock_release(saved_flags);
+        return 0;
+    }
+    if (paging_current() != &kernel_address_space)
+    {
+#ifdef VANTAOS_SELF_TEST
+        serial_write("VANTAOS_PAGING_MAP_FAIL_NONKERNEL_CURRENT\n");
+#endif
         paging_lock_release(saved_flags);
         return 0;
     }
@@ -493,6 +503,9 @@ int paging_map_page(uintptr_t virtual_address, uintptr_t physical_address)
     uint64_t* table = table_for(virtual_address);
     if (!table)
     {
+#ifdef VANTAOS_SELF_TEST
+        serial_write("VANTAOS_PAGING_MAP_FAIL_NO_TABLE\n");
+#endif
         paging_lock_release(saved_flags);
         return 0;
     }
@@ -501,6 +514,9 @@ int paging_map_page(uintptr_t virtual_address, uintptr_t physical_address)
     if ((table[table_index] & PAGE_PRESENT) != 0U)
     {
         /* Never silently replace a live mapping and orphan its old frame. */
+#ifdef VANTAOS_SELF_TEST
+        serial_write("VANTAOS_PAGING_MAP_FAIL_ALREADY_PRESENT\n");
+#endif
         paging_lock_release(saved_flags);
         return 0;
     }

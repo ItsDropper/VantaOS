@@ -17,6 +17,7 @@
 #include "storage_driver.h"
 #include "timer.h"
 #include "nvme_timeout.h"
+#include "nvme_completion.h"
 
 #include <stdint.h>
 #include <stddef.h>
@@ -629,19 +630,19 @@ static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
         completion.submission_id = queue[c->io_head].submission_id;
         completion.command_id = queue[c->io_head].command_id;
         completion.status_phase = status_phase;
-        nvme_io_slot_t* found = 0;
+        nvme_completion_slot_state_t slot_states[NVME_IO_SLOTS];
         for (uint32_t i = 0U; i < NVME_IO_SLOTS; ++i) {
-            nvme_io_slot_t* candidate = &c->io_slots[i];
-            if (candidate->active && !candidate->completed &&
-                candidate->command_id == completion.command_id) {
-                found = candidate;
-                break;
-            }
+            slot_states[i].command_id = c->io_slots[i].command_id;
+            slot_states[i].active = c->io_slots[i].active;
+            slot_states[i].completed = c->io_slots[i].completed;
         }
-        if (!found) {
+        ptrdiff_t slot_index = nvme_completion_find_slot(
+            slot_states, NVME_IO_SLOTS, completion.command_id);
+        if (slot_index < 0) {
             c->failed = 1U;
             return 0;
         }
+        nvme_io_slot_t* found = &c->io_slots[(size_t)slot_index];
         found->completed = 1U;
         found->success = ((completion.status_phase >> 1U) == 0U);
         ++completed;

@@ -346,6 +346,12 @@ jobs:
             scripts/test_nvme_timeout.c -o /tmp/vantaos-nvme-timeout-test
           /tmp/vantaos-nvme-timeout-test
 
+      - name: Test NVMe completion-to-slot matching and out-of-order batches
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            scripts/test_nvme_completion.c -o /tmp/vantaos-nvme-completion-test
+          /tmp/vantaos-nvme-completion-test
+
       - name: Guard NVMe command deadline clock consistency
         run: python3 scripts/check_nvme_timeout_clock.py
 

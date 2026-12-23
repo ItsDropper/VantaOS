@@ -7,6 +7,7 @@
 
 #include "paging_internal.h"
 #include "paging.h"
+#include "heap.h"
 #include "panic.h"
 #include "pmm.h"
 #include "cpu_local.h"
@@ -19,6 +20,7 @@
 
 #define ADDRESS_SPACE_MAX PAGING_ADDRESS_SPACE_MAX
 #define PAGE_2M 0x200000ULL
+#define HEAP_PT_COUNT ((HEAP_MAX_SIZE + PAGE_2M - 1ULL) / PAGE_2M)
 #define PAGE_LARGE 0x080ULL
 #define PAGING_DIRECT_MAP_SIZE 0x1000000000ULL /* 64 GiB */
 #define PAGING_DIRECT_MAP_FIRST_GIB 1U
@@ -42,7 +44,8 @@ static uint64_t firmware_pd[2][PAGING_TABLE_ENTRIES]
 /* Alias window at VA 4-5 GiB for physical firmware tables at PA 3-4 GiB. */
 static uint64_t firmware_high_pd[PAGING_TABLE_ENTRIES]
     __attribute__((aligned(4096)));
-static uint64_t heap_pt[PAGING_TABLE_ENTRIES] __attribute__((aligned(4096)));
+static uint64_t heap_pt[HEAP_PT_COUNT][PAGING_TABLE_ENTRIES]
+    __attribute__((aligned(4096)));
 /* 128 page tables cover separate 128 MiB scanout and backbuffer windows. */
 #define GRAPHICS_PT_COUNT (PAGING_GRAPHICS_SIZE / PAGE_2M)
 static uint64_t graphics_pt[GRAPHICS_PT_COUNT][PAGING_TABLE_ENTRIES]
@@ -149,8 +152,17 @@ static uint64_t* table_for(uintptr_t virtual_address)
     if (pdpt_index != 3)
         return NULL;
 
-    if (pd_index == ((0xC0000000ULL >> 21) & 0x1FFU))
-        return heap_pt;
+    uintptr_t heap_end =
+        (uintptr_t)HEAP_VIRTUAL_BASE + (uintptr_t)HEAP_MAX_SIZE;
+    if (virtual_address >= (uintptr_t)HEAP_VIRTUAL_BASE &&
+        virtual_address < heap_end)
+    {
+        uint32_t heap_table = (uint32_t)(
+            (virtual_address - (uintptr_t)HEAP_VIRTUAL_BASE) / PAGE_2M);
+        if (heap_table < HEAP_PT_COUNT)
+            return heap_pt[heap_table];
+        return NULL;
+    }
 
     {
         uint64_t first = (PAGING_GRAPHICS_BASE >> 21) & 0x1FFU;
@@ -406,7 +418,8 @@ void paging_initialize(const vanta_boot_info_t* boot_info)
         firmware_pd[0][i] = 0;
         firmware_pd[1][i] = 0;
         firmware_high_pd[i] = 0;
-        heap_pt[i] = 0;
+        for (uint32_t t = 0U; t < HEAP_PT_COUNT; ++t)
+            heap_pt[t][i] = 0;
         for (uint32_t t = 0; t < GRAPHICS_PT_COUNT; t++)
             graphics_pt[t][i] = 0;
         for (uint32_t t = 0; t < MMIO_PT_COUNT; t++)
@@ -437,7 +450,9 @@ void paging_initialize(const vanta_boot_info_t* boot_info)
         (uint64_t)(uintptr_t)high_pd |
         PAGE_PRESENT | PAGE_WRITE;
 
-    map_high_region(high_pd, heap_pt, 0xC0000000ULL);
+    for (uint32_t t = 0U; t < HEAP_PT_COUNT; ++t)
+        map_high_region(high_pd, heap_pt[t],
+                        (uint64_t)HEAP_VIRTUAL_BASE + (uint64_t)t * PAGE_2M);
     for (uint32_t t = 0; t < GRAPHICS_PT_COUNT; t++)
         map_high_region(high_pd, graphics_pt[t],
                         PAGING_GRAPHICS_BASE + (uint64_t)t * PAGE_2M);
@@ -724,6 +739,52 @@ uintptr_t paging_firmware_virtual_address(uint64_t physical_address,
     if (physical_address < four_gib)
         return (uintptr_t)(four_gib + physical_address - three_gib);
     return (uintptr_t)(PAGING_DIRECT_MAP_BASE + physical_address);
+}
+
+/*
+ * Kernel heap page tables are shared by every address space. Unlike the
+ * general kernel mapping API, heap growth is allowed while kernel code is
+ * servicing a process with that process's CR3 active. The global shootdown
+ * invalidates the translation on every online CPU.
+ */
+int paging_map_kernel_heap_page(uintptr_t virtual_address,
+                                uintptr_t physical_address)
+{
+    uintptr_t heap_end =
+        (uintptr_t)HEAP_VIRTUAL_BASE + (uintptr_t)HEAP_MAX_SIZE;
+    if (virtual_address < (uintptr_t)HEAP_VIRTUAL_BASE ||
+        virtual_address >= heap_end)
+        return 0;
+
+    uint64_t saved_flags = paging_lock_acquire();
+    if ((virtual_address & (PAGE_SIZE - 1U)) != 0U ||
+        (physical_address & (PAGE_SIZE - 1U)) != 0U)
+    {
+        paging_lock_release(saved_flags);
+        return 0;
+    }
+
+    uint64_t* table = table_for(virtual_address);
+    if (!table)
+    {
+        paging_lock_release(saved_flags);
+        return 0;
+    }
+
+    uint32_t table_index = (uint32_t)((virtual_address >> 12) & 0x1FFU);
+    if ((table[table_index] & PAGE_PRESENT) != 0U)
+    {
+        paging_lock_release(saved_flags);
+        return 0;
+    }
+
+    table[table_index] = ((uint64_t)physical_address) |
+                         PAGE_PRESENT | PAGE_WRITE;
+    paging_lock_release(saved_flags);
+
+    if (!paging_tlb_shootdown(&kernel_address_space, virtual_address))
+        paging_tlb_failure();
+    return 1;
 }
 
 void paging_unmap_page(uintptr_t virtual_address)

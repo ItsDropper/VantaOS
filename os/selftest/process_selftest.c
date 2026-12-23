@@ -542,7 +542,12 @@ static volatile uint32_t gui_wait_probe_coordinator_pid;
 static volatile uint32_t gui_wait_probe_coordinator_done;
 static volatile uint32_t gui_wait_probe_phase;
 static volatile uint32_t gui_wait_probe_event_injected;
+static volatile uint32_t gui_wait_probe_injection_attempts;
 static volatile uint32_t gui_wait_probe_injection_failed;
+
+/* Private event identity: real desktop input cannot satisfy this predicate. */
+#define GUI_WAIT_PROBE_EVENT_TYPE 0xFFFFFFFEU
+#define GUI_WAIT_PROBE_EVENT_VALUE 0x47554957U
 
 static void gui_wait_probe_coordinator_entry(void)
 {
@@ -571,6 +576,8 @@ static void gui_wait_probe_coordinator_entry(void)
                              __ATOMIC_RELEASE);
             __atomic_store_n(&gui_wait_probe_event_injected, 0U,
                              __ATOMIC_RELEASE);
+            __atomic_store_n(&gui_wait_probe_injection_attempts, 0U,
+                             __ATOMIC_RELEASE);
             __atomic_store_n(&gui_wait_probe_injection_failed, 0U,
                              __ATOMIC_RELEASE);
             vanta_gui_event_t event;
@@ -582,21 +589,52 @@ static void gui_wait_probe_coordinator_entry(void)
              * after this process is actually sleeping on the window queue.
              */
             __atomic_store_n(&gui_wait_probe_phase, 1U, __ATOMIC_RELEASE);
-            long event_result =
-                gui_server_wait_event(pid, window, &event, 2000U);
-            if (event_result != 1L)
+            int event_received = 0;
+            uint32_t last_event_type = 0U;
+            uint32_t last_event_value = 0U;
+            for (uint32_t attempt = 0U; attempt < 8U; ++attempt)
             {
+                long event_result =
+                    gui_server_wait_event(pid, window, &event, 250U);
+                if (event_result == 1L)
+                {
+                    last_event_type = event.type;
+                    last_event_value = event.value;
+                    if (event.type == GUI_WAIT_PROBE_EVENT_TYPE &&
+                        event.value == GUI_WAIT_PROBE_EVENT_VALUE)
+                    {
+                        event_received = 1;
+                        break;
+                    }
+                    /* Ignore ordinary desktop input while awaiting our probe. */
+                    continue;
+                }
+                if (event_result == 0L)
+                    continue;
                 serial_write("VANTAOS_GUI_WAIT_PROBE_EVENT_RESULT=");
-                serial_write(event_result == 0L ? "TIMEOUT\n" :
-                             (event_result == -11L ? "SLEEP_REJECTED\n" :
-                              (event_result == -9L ? "WINDOW_GONE\n" :
-                               "OTHER_ERROR\n")));
+                serial_write(event_result == -11L ? "SLEEP_REJECTED\n" :
+                             (event_result == -9L ? "WINDOW_GONE\n" :
+                              "OTHER_ERROR\n"));
+                break;
             }
-            event_ok = event_result == 1L &&
-                       event.type == VANTA_GUI_EVENT_POINTER_DOWN &&
-                       event.value == 1U &&
-                       __atomic_load_n(&gui_wait_probe_injection_failed,
-                                       __ATOMIC_ACQUIRE) == 0U;
+            uint32_t injected = __atomic_load_n(
+                &gui_wait_probe_event_injected, __ATOMIC_ACQUIRE);
+            uint32_t injection_failed = __atomic_load_n(
+                &gui_wait_probe_injection_failed, __ATOMIC_ACQUIRE);
+            event_ok = event_received && injected == 1U &&
+                       injection_failed == 0U;
+            if (!event_ok)
+            {
+                serial_write("VANTAOS_GUI_WAIT_PROBE_LAST_EVENT_TYPE=0x");
+                serial_write_hex64((uint64_t)last_event_type);
+                serial_write(" VALUE=0x");
+                serial_write_hex64((uint64_t)last_event_value);
+                serial_write(" INJECTED=0x");
+                serial_write_hex64((uint64_t)injected);
+                serial_write(" INJECTION_FAILED=0x");
+                serial_write_hex64((uint64_t)injection_failed);
+                serial_write("\n");
+            }
 
             __atomic_store_n(&gui_wait_probe_phase, 2U, __ATOMIC_RELEASE);
             long timeout_result =
@@ -648,16 +686,19 @@ void os_selftest_pump_gui_wait_probe(void)
         snapshot.state != PROCESS_SLEEPING || snapshot.wait_queue == NULL)
         return;
 
-    if (__atomic_exchange_n(&gui_wait_probe_event_injected, 1U,
-                            __ATOMIC_ACQ_REL) != 0U)
-        return;
-
+    uint32_t attempts = __atomic_add_fetch(
+        &gui_wait_probe_injection_attempts, 1U, __ATOMIC_ACQ_REL);
     const vanta_gui_event_t event = {
-        VANTA_GUI_EVENT_POINTER_DOWN, 32, 30, 1U, 0U
+        GUI_WAIT_PROBE_EVENT_TYPE, 0, 0, GUI_WAIT_PROBE_EVENT_VALUE, 0U
     };
-    if (gui_server_test_queue_event(pid, window, &event) != 1)
+    int queued = gui_server_test_queue_event(pid, window, &event);
+    if (queued == 1)
+        __atomic_store_n(&gui_wait_probe_event_injected, 1U,
+                         __ATOMIC_RELEASE);
+    else if (queued < 0 || attempts >= 64U)
         __atomic_store_n(&gui_wait_probe_injection_failed, 1U,
                          __ATOMIC_RELEASE);
+    /* A full queue is transient: leave the injected flag clear and retry. */
 }
 
 static void gui_dead_owner_cleanup_probe(void)

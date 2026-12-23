@@ -11,5 +11,6 @@
 /* Regression entry points; implementations exist only in self-test builds. */
 void kernel_boot_info_selftest(const vanta_boot_info_t* normalized);
 void kernel_platform_selftest(void);
+void kernel_heap_selftest(void);
 void storage_framework_selftest(void);
 #endif

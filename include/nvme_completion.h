@@ -46,6 +46,13 @@ static inline ptrdiff_t nvme_completion_find_slot(
     return found;
 }
 
+/* Validate a queue cursor before using it as an array index. */
+static inline int nvme_completion_cursor_valid(uint16_t head, uint8_t phase,
+                                               uint16_t depth)
+{
+    return depth >= 2U && head < depth && phase <= 1U;
+}
+
 /* Completion phase is bit zero of the CQE status/phase field. */
 static inline int nvme_completion_phase_ready(uint16_t status_phase,
                                                uint8_t expected_phase)

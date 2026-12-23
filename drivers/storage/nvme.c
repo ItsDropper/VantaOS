@@ -608,6 +608,13 @@ static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
     }
 #endif
 
+    nvme_completion_slot_state_t slot_states[NVME_IO_SLOTS];
+    for (uint32_t i = 0U; i < NVME_IO_SLOTS; ++i) {
+        slot_states[i].command_id = c->io_slots[i].command_id;
+        slot_states[i].active = c->io_slots[i].active;
+        slot_states[i].completed = c->io_slots[i].completed;
+    }
+
     while (completed < pending) {
         if (nvme_wait_deadline_expired(start_ms, timeout_ms,
                                        &last_ms, &stalled_spins))
@@ -630,12 +637,6 @@ static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
         completion.submission_id = queue[c->io_head].submission_id;
         completion.command_id = queue[c->io_head].command_id;
         completion.status_phase = status_phase;
-        nvme_completion_slot_state_t slot_states[NVME_IO_SLOTS];
-        for (uint32_t i = 0U; i < NVME_IO_SLOTS; ++i) {
-            slot_states[i].command_id = c->io_slots[i].command_id;
-            slot_states[i].active = c->io_slots[i].active;
-            slot_states[i].completed = c->io_slots[i].completed;
-        }
         ptrdiff_t slot_index = nvme_completion_find_slot(
             slot_states, NVME_IO_SLOTS, completion.command_id);
         if (slot_index < 0) {
@@ -644,6 +645,7 @@ static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
         }
         nvme_io_slot_t* found = &c->io_slots[(size_t)slot_index];
         found->completed = 1U;
+        slot_states[(size_t)slot_index].completed = 1U;
         found->success = ((completion.status_phase >> 1U) == 0U);
         ++completed;
         c->io_head = (uint16_t)((c->io_head + 1U) % c->queue_depth);

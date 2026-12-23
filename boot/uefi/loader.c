@@ -1006,23 +1006,19 @@ static void collect_boot_device_identity(
                 return;
             const UINT8 *bytes = (const UINT8 *)node;
             const UINT8 *signature = bytes + 24U;
+            UINT8 mbr_type = bytes[40U];
             UINT8 signature_type = bytes[41U];
-            uint32_t scheme = VANTA_BOOT_DEVICE_IDENTITY_NONE;
-            UINTN signature_length = 0U;
+            uint32_t scheme =
+                vanta_boot_device_identity_scheme_from_efi_types(
+                    mbr_type, signature_type);
+            UINTN signature_length =
+                scheme == VANTA_BOOT_DEVICE_IDENTITY_GPT ? 16U :
+                scheme == VANTA_BOOT_DEVICE_IDENTITY_MBR ? 4U : 0U;
 
-            if (signature_type == 2U && !uefi_bytes_zero(signature, 16U))
+            if (signature_length == 0U ||
+                uefi_bytes_zero(signature, signature_length))
             {
-                scheme = VANTA_BOOT_DEVICE_IDENTITY_GPT;
-                signature_length = 16U;
-            }
-            else if (signature_type == 1U &&
-                     !uefi_bytes_zero(signature, 4U))
-            {
-                scheme = VANTA_BOOT_DEVICE_IDENTITY_MBR;
-                signature_length = 4U;
-            }
-            else
-            {
+                serial_write("VANTAOS_UEFI_BOOT_DEVICE_IDENTITY_INVALID_TYPE\n");
                 return;
             }
 

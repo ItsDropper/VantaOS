@@ -29,6 +29,16 @@ ps2 = read("drivers/input/ps/2/ps2.c")
 loop = read("os/desktop/desktop_process.c")
 osrc = read("os/os.c")
 ints = read("arch/x86_64/interrupts.c")
+syscall = read("kernel/syscall.c")
+
+# A waitpid caller must remain parked until the scheduler has selected it
+# again; a raw HLT can return on an unrelated interrupt while still SLEEPING.
+waitpid_start = syscall.index("static int syscall_waitpid")
+waitpid_end = syscall.index("static int syscall_file_write", waitpid_start)
+waitpid_body = syscall[waitpid_start:waitpid_end]
+assert "process_block_until_running(process->pid)" in waitpid_body
+assert 'sti; hlt; cli' not in waitpid_body
+
 
 # 1. ACPI tables above 1 GiB must be reachable without colliding with kernel windows.
 assert "paging_firmware_virtual_address" in acpi

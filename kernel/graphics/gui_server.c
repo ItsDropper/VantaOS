@@ -236,20 +236,22 @@ static gui_window_t* gui_find_window_locked(uint32_t pid, uint32_t id)
     return 0;
 }
 
-static void gui_queue_event_locked(gui_window_t* window,
-                                   const vanta_gui_event_t* event)
+static int gui_queue_event_locked(gui_window_t* window,
+                                  const vanta_gui_event_t* event)
 {
     if (!window || !event)
-        return;
-    if (gui_event_queue_push(window->events, GUI_EVENT_QUEUE_CAPACITY,
-                              &window->event_head, &window->event_count,
-                              event))
+        return 0;
+    int queued = gui_event_queue_push(window->events, GUI_EVENT_QUEUE_CAPACITY,
+                                      &window->event_head, &window->event_count,
+                                      event);
+    if (queued)
     {
         uint32_t slot = (uint32_t)(window - windows);
         if (slot < VANTA_GUI_MAX_WINDOWS)
             __atomic_fetch_or(&gui_pending_wake_mask, 1U << slot,
                               __ATOMIC_RELEASE);
     }
+    return queued;
 }
 
 static void gui_emit_simple_event_locked(gui_window_t* window,
@@ -731,9 +733,7 @@ int gui_server_test_queue_event(uint32_t pid, uint32_t id,
         gui_unlock(flags);
         return -9;
     }
-    uint32_t previous_count = window->event_count;
-    gui_queue_event_locked(window, event);
-    int queued = window->event_count != previous_count;
+    int queued = gui_queue_event_locked(window, event);
     gui_unlock(flags);
     return queued ? 1 : 0;
 }

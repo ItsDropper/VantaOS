@@ -128,6 +128,11 @@ def main() -> int:
     require("queued != 1" in pump and "attempts >= 64U" in pump and
             "__atomic_exchange_n(&gui_wait_probe_event_injected" in pump,
             "GUI wait probe must publish injection only after enqueue and bound retries")
+    gui_server = read("kernel/graphics/gui_server.c")
+    test_enqueue = function_body(gui_server, "gui_server_test_queue_event")
+    require("gui_queue_event_locked(window, event)" in test_enqueue and
+            "previous_count" not in test_enqueue,
+            "GUI test injection must report actual enqueue success, including full-queue replacement")
     require("gui_server_test_queue_event" in selftest and
             "os_selftest_start_gui_wait_probe" in selftest and
             "os_selftest_pump_gui_wait_probe" in selftest and

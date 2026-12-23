@@ -183,6 +183,33 @@ static void* concurrent_acquire(void* opaque)
     return NULL;
 }
 
+static void test_distinct_contents_and_invalid_regions(void)
+{
+    uint8_t first[PAGE_SIZE], second[PAGE_SIZE];
+    memset(first, 0x11, sizeof(first));
+    memset(second, 0x22, sizeof(second));
+    vm_region_t a = make_region(first, sizeof(first));
+    vm_region_t b = make_region(second, sizeof(second));
+    uintptr_t frame_a = 0U, frame_b = 0U;
+    assert(vm_page_cache_acquire_file_page(&a, a.start, &frame_a) ==
+           VM_PAGE_CACHE_SHARED);
+    assert(vm_page_cache_acquire_file_page(&b, b.start, &frame_b) ==
+           VM_PAGE_CACHE_SHARED);
+    assert(frame_a != 0U && frame_b != 0U && frame_a != frame_b);
+    assert(((const uint8_t*)frame_a)[0] == 0x11U);
+    assert(((const uint8_t*)frame_b)[0] == 0x22U);
+
+    uintptr_t untouched = (uintptr_t)0x4321U;
+    b.prot |= VM_PROT_WRITE;
+    assert(vm_page_cache_acquire_file_page(&b, b.start, &untouched) ==
+           VM_PAGE_CACHE_INVALID);
+    assert(untouched == (uintptr_t)0x4321U);
+
+    assert(vm_page_cache_release(frame_a) == 1);
+    assert(vm_page_cache_release(frame_b) == 1);
+    assert(vm_page_cache_reclaim(VM_PAGE_CACHE_MAX_ENTRIES) == 2U);
+}
+
 static void test_concurrent_first_faults(void)
 {
     uint8_t image[PAGE_SIZE];
@@ -230,6 +257,7 @@ int main(void)
 {
     test_dedup_release_and_reclaim();
     test_zero_padding_and_failures();
+    test_distinct_contents_and_invalid_regions();
     test_concurrent_first_faults();
     vm_page_cache_stats_t stats;
     vm_page_cache_get_stats(&stats);

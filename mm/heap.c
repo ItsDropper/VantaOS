@@ -158,8 +158,8 @@ static int heap_add_page(void)
         HEAP_VIRTUAL_BASE +
         (uintptr_t)heap_pages * PAGE_SIZE;
 
-    if (!paging_map_page(virtual_address,
-                         (uintptr_t)physical_address))
+    if (!paging_map_kernel_heap_page(virtual_address,
+                                    (uintptr_t)physical_address))
     {
         pmm_free_block(physical);
 #ifdef VANTAOS_SELF_TEST

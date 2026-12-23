@@ -79,5 +79,11 @@ int main(void)
     phase = 2U;
     assert(!nvme_completion_advance(&head, &phase, 4U));
 
+    assert(nvme_completion_cursor_valid(0U, 1U, 2U));
+    assert(nvme_completion_cursor_valid(63U, 0U, 64U));
+    assert(!nvme_completion_cursor_valid(64U, 0U, 64U));
+    assert(!nvme_completion_cursor_valid(0U, 2U, 64U));
+    assert(!nvme_completion_cursor_valid(0U, 0U, 1U));
+
     return 0;
 }

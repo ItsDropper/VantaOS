@@ -20,12 +20,13 @@ static int auto_complete;
 static nvx_gsp_rpc_status_t fake_state=NVX_GSP_RPC_PENDING;
 static void *fake_response;
 static size_t fake_response_capacity,fake_response_size;
-static size_t history_size[32];
+static size_t history_size[64];
 static unsigned fail_submission;
 static unsigned fail_submission_2;
+static unsigned pending_submission;
 static uint32_t injected_remote_status;
 static uint32_t injected_remote_status_2;
-static uint8_t history[32][4096];
+static uint8_t history[64][4096];
 
 nvx_gsp_rpc_status_t nvx_gsp_rpc_pump(
     nvx_gsp_rpc_manager_t *manager,void *scratch,size_t scratch_size,
@@ -76,7 +77,7 @@ nvx_gsp_rpc_status_t nvx_gsp_rpc_submit(
     assert(response_function==request_function);
     assert(payload_size<=sizeof(captured));
     memcpy(captured,payload,payload_size);captured_size=payload_size;
-    if(submissions<32U){history_size[submissions]=payload_size;
+    if(submissions<64U){history_size[submissions]=payload_size;
         memcpy(history[submissions],payload,payload_size);}
     submissions++;
     fake_response=response;fake_response_capacity=response_capacity;
@@ -97,7 +98,8 @@ nvx_gsp_rpc_status_t nvx_gsp_rpc_submit(
             }
         }
     }
-    fake_state=auto_complete?NVX_GSP_RPC_COMPLETE:NVX_GSP_RPC_PENDING;
+    fake_state=(submissions==pending_submission)?NVX_GSP_RPC_PENDING:
+        (auto_complete?NVX_GSP_RPC_COMPLETE:NVX_GSP_RPC_PENDING);
     *out_handle=(nvx_gsp_rpc_handle_t){.generation=7U,.slot=2U,.valid=1U};
     return NVX_GSP_RPC_OK;
 }
@@ -281,7 +283,7 @@ int main(void)
     }
 
     {
-        nvx_gsp_rm_core_objects_t objects;
+        nvx_gsp_rm_core_objects_t objects={0};
         auto_complete=1;
         expected_function=NVX_GSP_RPC_FN_RM_ALLOC;
         assert(nvx_gsp_rm_create_core_objects(&manager,0x10U,0x20U,0x30U,
@@ -419,6 +421,112 @@ int main(void)
                 sizeof(scratch),response,sizeof(response),20U,1U,no_delay,NULL)==
                 NVX_GSP_RMAPI_OK);
             assert(!failed.client_created&&!failed.device_created);
+        }
+        /* A timed-out root allocation retains its exact RPC handle and resumes. */
+        {
+            unsigned before=submissions;
+            nvx_gsp_rm_core_objects_t pending={0};
+            auto_complete=0;
+            fake_state=NVX_GSP_RPC_PENDING;
+            expected_function=NVX_GSP_RPC_FN_RM_ALLOC;
+            assert(nvx_gsp_rm_create_core_objects(&manager,0x71U,0x72U,0x73U,
+                0U,UINT64_C(1)<<40U,(UINT64_C(1)<<48U)-1U,scratch,
+                sizeof(scratch),response,sizeof(response),2U,1U,no_delay,NULL,
+                &pending)==NVX_GSP_RMAPI_TIMEOUT);
+            assert(pending.in_flight_stage==NVX_GSP_RM_CORE_CREATE_CLIENT);
+            assert(pending.in_flight_operation.handle.valid);
+            assert(!pending.client_created&&!pending.device_created&&
+                   !pending.vaspace_created);
+            assert(pending.operation[0].status==NVX_GSP_RMAPI_TIMEOUT);
+            assert(pending.operation[0].remote_status==UINT32_MAX);
+            assert(nvx_gsp_rm_create_core_objects(&manager,0x71U,0x72U,0x73U,
+                0U,UINT64_C(1)<<40U,(UINT64_C(1)<<48U)-1U,scratch,
+                sizeof(scratch),response,sizeof(response),20U,1U,no_delay,NULL,
+                &pending)==NVX_GSP_RMAPI_BUSY);
+            assert(nvx_gsp_rm_destroy_core_objects(&manager,&pending,scratch,
+                sizeof(scratch),response,sizeof(response),20U,1U,no_delay,NULL)==
+                NVX_GSP_RMAPI_BUSY);
+            assert(pending.in_flight_stage==NVX_GSP_RM_CORE_CREATE_CLIENT&&
+                   pending.in_flight_operation.handle.valid);
+            auto_complete=1;
+            fake_state=NVX_GSP_RPC_COMPLETE;
+            memset(response,0,sizeof(response));
+            assert(nvx_gsp_rm_resume_core_objects(&manager,&pending,scratch,
+                sizeof(scratch),response,sizeof(response),20U,1U,no_delay,NULL)==
+                NVX_GSP_RMAPI_OK);
+            assert(pending.in_flight_stage==0U&&
+                   !pending.in_flight_operation.handle.valid);
+            assert(pending.client_created&&pending.device_created&&
+                   pending.vaspace_created);
+            assert(pending.operation[0].status==NVX_GSP_RMAPI_OK);
+            assert(pending.operation[0].remote_status==0U);
+            assert(pending.operation[0].response_size>=32U);
+            assert(submissions==before+3U);
+            expected_function=NVX_GSP_RPC_FN_FREE;
+
+            /* A timed-out child free resumes the same operation before parents. */
+            before=submissions;
+            auto_complete=0;
+            fake_state=NVX_GSP_RPC_PENDING;
+            assert(nvx_gsp_rm_destroy_core_objects(&manager,&pending,scratch,
+                sizeof(scratch),response,sizeof(response),2U,1U,no_delay,NULL)==
+                NVX_GSP_RMAPI_TIMEOUT);
+            assert(pending.in_flight_stage==NVX_GSP_RM_CORE_FREE_VASPACE);
+            assert(pending.in_flight_operation.handle.valid);
+            assert(pending.vaspace_created&&pending.device_created&&
+                   pending.client_created);
+            assert(pending.operation[3].status==NVX_GSP_RMAPI_TIMEOUT);
+            auto_complete=1;
+            fake_state=NVX_GSP_RPC_COMPLETE;
+            memset(response,0,sizeof(response));
+            assert(nvx_gsp_rm_destroy_core_objects(&manager,&pending,scratch,
+                sizeof(scratch),response,sizeof(response),20U,1U,no_delay,NULL)==
+                NVX_GSP_RMAPI_OK);
+            assert(pending.in_flight_stage==0U&&
+                   !pending.in_flight_operation.handle.valid);
+            assert(!pending.vaspace_created&&!pending.device_created&&
+                   !pending.client_created);
+            assert(pending.operation[3].status==NVX_GSP_RMAPI_OK);
+            assert(pending.operation[3].remote_status==0U);
+            assert(pending.operation[3].response_size==16U);
+            assert(submissions==before+3U);
+            assert(le32(history[before]+4U)==0x72U&&
+                   le32(history[before]+8U)==0x73U);
+            assert(le32(history[before+1U]+4U)==0x71U&&
+                   le32(history[before+1U]+8U)==0x72U);
+            assert(le32(history[before+2U]+4U)==0U&&
+                   le32(history[before+2U]+8U)==0x71U);
+        }
+        /* Rollback timeout keeps the root client and its free handle for resume. */
+        {
+            unsigned before=submissions;
+            nvx_gsp_rm_core_objects_t failed={0};
+            auto_complete=1;
+            fake_state=NVX_GSP_RPC_COMPLETE;
+            expected_function=NVX_GSP_RPC_FN_RM_ALLOC;
+            fail_submission=before+2U; /* device allocation gets a definitive RM error */
+            injected_remote_status=0x17U;
+            pending_submission=before+3U; /* rollback root-client free times out */
+            assert(nvx_gsp_rm_create_core_objects(&manager,0x81U,0x82U,0x83U,
+                0U,UINT64_C(1)<<40U,(UINT64_C(1)<<48U)-1U,scratch,
+                sizeof(scratch),response,sizeof(response),2U,1U,no_delay,NULL,
+                &failed)==NVX_GSP_RMAPI_CLEANUP_FAILED);
+            assert(failed.client_created&&!failed.device_created&&
+                   !failed.vaspace_created);
+            assert(failed.in_flight_stage==NVX_GSP_RM_CORE_FREE_CLIENT);
+            assert(failed.in_flight_operation.handle.valid);
+            assert(submissions==before+3U);
+            fail_submission=0U;
+            injected_remote_status=0U;
+            pending_submission=0U;
+            expected_function=NVX_GSP_RPC_FN_FREE;
+            fake_state=NVX_GSP_RPC_COMPLETE;
+            memset(response,0,sizeof(response));
+            assert(nvx_gsp_rm_destroy_core_objects(&manager,&failed,scratch,
+                sizeof(scratch),response,sizeof(response),20U,1U,no_delay,NULL)==
+                NVX_GSP_RMAPI_OK);
+            assert(!failed.client_created&&!failed.device_created&&
+                   !failed.vaspace_created&&failed.in_flight_stage==0U);
         }
         auto_complete=0;
     }

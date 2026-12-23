@@ -91,7 +91,7 @@ The goal is to turn emulator-verified platform code into a repeatable, evidence-
 - [x] Reject truncated MADT headers, truncated known fixed-size records and trailing partial bytes.
 - [x] Exercise legacy Local APIC, x2APIC, IOAPIC and ISA interrupt-override records with synthetic host fixtures.
 - [x] Keep invalid firmware data fail-closed; do not silently treat a valid prefix as a complete topology.
-- [ ] Add independent RSDP v1/v2, RSDT/XSDT and checksum/boundary fixtures, including malformed extended-pointer fallback.
+- [x] Add independent RSDP v1/v2, RSDT/XSDT and checksum/boundary fixtures, including malformed extended-pointer fallback (host-tested in CI; physical firmware validation remains open).
 - [ ] Validate physical firmware tables on at least two distinct UEFI implementations.
 
 #### M4.2 — Interrupt and timer platform validation

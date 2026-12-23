@@ -549,6 +549,18 @@ static volatile uint32_t gui_wait_probe_injection_failed;
 #define GUI_WAIT_PROBE_EVENT_TYPE 0xFFFFFFFEU
 #define GUI_WAIT_PROBE_EVENT_VALUE 0x47554957U
 
+static void gui_wait_probe_write_hex32(uint32_t value)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    char buffer[8];
+    for (uint32_t i = 0U; i < 8U; ++i)
+    {
+        buffer[7U - i] = digits[value & 0xFU];
+        value >>= 4U;
+    }
+    serial_write_bytes(buffer, sizeof(buffer));
+}
+
 static void gui_wait_probe_coordinator_entry(void)
 {
     __asm__ volatile ("sti" ::: "memory");
@@ -626,13 +638,13 @@ static void gui_wait_probe_coordinator_entry(void)
             if (!event_ok)
             {
                 serial_write("VANTAOS_GUI_WAIT_PROBE_LAST_EVENT_TYPE=0x");
-                serial_write_hex64((uint64_t)last_event_type);
+                gui_wait_probe_write_hex32(last_event_type);
                 serial_write(" VALUE=0x");
-                serial_write_hex64((uint64_t)last_event_value);
+                gui_wait_probe_write_hex32(last_event_value);
                 serial_write(" INJECTED=0x");
-                serial_write_hex64((uint64_t)injected);
+                gui_wait_probe_write_hex32(injected);
                 serial_write(" INJECTION_FAILED=0x");
-                serial_write_hex64((uint64_t)injection_failed);
+                gui_wait_probe_write_hex32(injection_failed);
                 serial_write("\n");
             }
 

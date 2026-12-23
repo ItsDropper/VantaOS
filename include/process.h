@@ -215,4 +215,7 @@ unsigned int process_count(void);
 uint32_t process_current_pid(void);
 uint32_t process_current_cpu_id(void);
 
+/* Block until the scheduler has selected this sleeping process again. */
+void process_block_until_running(uint32_t pid);
+
 #endif

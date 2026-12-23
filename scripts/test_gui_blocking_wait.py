@@ -117,9 +117,22 @@ def main() -> int:
             "Settings must retain periodic Bluetooth result refresh without busy polling")
 
     coordinator = function_body(selftest, "gui_wait_probe_coordinator_entry")
+    pump = function_body(selftest, "os_selftest_pump_gui_wait_probe")
     require("sti" in coordinator and "gui_server_wait_event" in coordinator and
-            "2000U" in coordinator and "50U" in coordinator,
-            "GUI wait coordinator must block with interrupts enabled and test event/timeout paths")
+            "attempt < 8U" in coordinator and "250U" in coordinator and
+            "50U" in coordinator and "GUI_WAIT_PROBE_EVENT_TYPE" in coordinator,
+            "GUI wait coordinator must use a bounded, uniquely identified event wait and test timeout paths")
+    require("GUI_WAIT_PROBE_EVENT_VALUE" in selftest and
+            "gui_wait_probe_write_hex32" in coordinator,
+            "GUI wait failure diagnostics must report the actual event identity and injection state")
+    require("queued != 1" in pump and "attempts >= 64U" in pump and
+            "__atomic_exchange_n(&gui_wait_probe_event_injected" in pump,
+            "GUI wait probe must publish injection only after enqueue and bound retries")
+    gui_server = read("kernel/graphics/gui_server.c")
+    test_enqueue = function_body(gui_server, "gui_server_test_queue_event")
+    require("gui_queue_event_locked(window, event)" in test_enqueue and
+            "previous_count" not in test_enqueue,
+            "GUI test injection must report actual enqueue success, including full-queue replacement")
     require("gui_server_test_queue_event" in selftest and
             "os_selftest_start_gui_wait_probe" in selftest and
             "os_selftest_pump_gui_wait_probe" in selftest and

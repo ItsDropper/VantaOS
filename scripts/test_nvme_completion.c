@@ -52,5 +52,32 @@ int main(void)
 
     assert(nvme_completion_find_slot(NULL, 8U, 1U) == -1);
     assert(nvme_completion_find_slot(slots, 0U, 1U) == -1);
+    /* Phase is carried in bit zero and only matches the expected ring epoch. */
+    assert(nvme_completion_phase_ready(0x0001U, 1U));
+    assert(!nvme_completion_phase_ready(0x0001U, 0U));
+    assert(nvme_completion_phase_ready(0x0002U, 0U));
+    assert(!nvme_completion_phase_ready(0x0002U, 1U));
+
+    /* Consume an entire four-entry CQ twice, toggling phase at each wrap. */
+    uint16_t head = 0U;
+    uint8_t phase = 1U;
+    for (unsigned epoch = 0U; epoch < 2U; ++epoch) {
+        for (unsigned entry = 0U; entry < 4U; ++entry) {
+            assert(head == entry);
+            assert(phase == (uint8_t)(epoch == 0U ? 1U : 0U));
+            assert(nvme_completion_advance(&head, &phase, 4U));
+        }
+        assert(head == 0U);
+        assert(phase == (uint8_t)(epoch == 0U ? 0U : 1U));
+    }
+    assert(!nvme_completion_advance(NULL, &phase, 4U));
+    assert(!nvme_completion_advance(&head, NULL, 4U));
+    assert(!nvme_completion_advance(&head, &phase, 1U));
+    head = 4U;
+    assert(!nvme_completion_advance(&head, &phase, 4U));
+    head = 0U;
+    phase = 2U;
+    assert(!nvme_completion_advance(&head, &phase, 4U));
+
     return 0;
 }

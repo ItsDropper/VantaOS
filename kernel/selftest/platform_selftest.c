@@ -385,7 +385,6 @@ void kernel_platform_selftest(void)
     spinlock_primitive_probe();
     high_memory_allocator_probe();
     kernel_mapping_probe();
-    kernel_heap_shared_mapping_probe();
     int tlb_shootdown_ok = paging_tlb_shootdown(
         paging_get_kernel_address_space(), (uintptr_t)0xC0000000ULL);
     serial_write(tlb_shootdown_ok ?
@@ -403,3 +402,8 @@ void kernel_platform_selftest(void)
     (void)user_mode_selftest_run();
 }
 #endif
+
+void kernel_heap_selftest(void)
+{
+    kernel_heap_shared_mapping_probe();
+}

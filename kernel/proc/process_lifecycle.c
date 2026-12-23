@@ -259,7 +259,7 @@ int process_wake(uint32_t pid)
  * task marked SLEEPING while it executes, and its next wait registration is
  * rejected. Stay parked until the scheduler has selected this task again.
  */
-static void process_block_until_running(uint32_t pid)
+void process_block_until_running(uint32_t pid)
 {
     for (;;)
     {

@@ -28,6 +28,23 @@ _Static_assert(offsetof(struct exception_frame, error_code) == 120, "ISR frame: 
 _Static_assert(offsetof(struct exception_frame, rip) == 128, "ISR frame: RIP offset");
 _Static_assert(offsetof(struct exception_frame, cs) == 136, "ISR frame: CS offset");
 _Static_assert(offsetof(struct exception_frame, rflags) == 144, "ISR frame: RFLAGS offset");
+_Static_assert(offsetof(struct exception_frame, rsp) == 152, "ISR frame: RSP offset");
+_Static_assert(sizeof(struct exception_frame) == 160, "ISR frame: total size");
+
+/*
+ * With the current IDT (IST index zero), same-privilege exceptions save only
+ * RIP/CS/RFLAGS. The interrupted RSP is therefore the address immediately
+ * after the frame, not the contents of the optional rsp slot. A CPL3 entry
+ * switches stacks and the CPU does save the interrupted RSP in that slot.
+ */
+static inline uintptr_t exception_frame_interrupted_rsp(
+    const struct exception_frame* frame)
+{
+    if (frame == 0)
+        return 0U;
+    return (frame->cs & 3U) == 3U ?
+        (uintptr_t)frame->rsp : (uintptr_t)&frame->rsp;
+}
 
 void interrupts_initialize(void);
 uint64_t interrupt_handler(uint64_t interrupt_number, uint64_t saved_stack);

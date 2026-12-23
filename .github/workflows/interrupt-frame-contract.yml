@@ -1,0 +1,40 @@
+name: Exception frame contract
+
+on:
+  pull_request:
+    paths:
+      - "include/interrupts.h"
+      - "kernel/panic.c"
+      - "kernel/fault_trace.c"
+      - "arch/x86_64/isr.asm"
+      - "arch/x86_64/idt.c"
+      - "scripts/test_exception_frame.c"
+      - ".github/workflows/interrupt-frame-contract.yml"
+  push:
+    branches:
+      - master
+    paths:
+      - "include/interrupts.h"
+      - "kernel/panic.c"
+      - "kernel/fault_trace.c"
+      - "arch/x86_64/isr.asm"
+      - "arch/x86_64/idt.c"
+      - "scripts/test_exception_frame.c"
+      - ".github/workflows/interrupt-frame-contract.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  exception-frame:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Test exception-frame layout and interrupted RSP decoding
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            scripts/test_exception_frame.c \
+            -o /tmp/vantaos-exception-frame-test
+          /tmp/vantaos-exception-frame-test

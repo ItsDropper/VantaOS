@@ -92,7 +92,7 @@ static void panic_serial_report(const char* reason, unsigned int number,
     if (frame)
     {
         serial_write("RIP="); panic_serial_hex(frame->rip);
-        serial_write(" RSP="); panic_serial_hex(frame->rsp);
+        serial_write(" RSP="); panic_serial_hex(exception_frame_interrupted_rsp(frame));
         serial_write(" RBP="); panic_serial_hex(frame->rbp);
         serial_write(" ERROR="); panic_serial_hex(frame->error_code);
         serial_write(" CS="); panic_serial_hex(frame->cs);

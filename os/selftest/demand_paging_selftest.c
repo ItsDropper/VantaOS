@@ -461,16 +461,30 @@ static void vmt_elf_cases(void)
     vmt_report("PAGE_CACHE_WRITE_PROTECT",
         vmt_run_elf(&write, size));
     vm_page_cache_get_stats(&after);
-    int cache_ok = after.hits >= before.hits + 2U &&
-                   after.active_mappings == before.active_mappings;
-    if (!cache_ok)
-        vmt_fail("PAGE_CACHE", "shared hit/refcount balance",
+    int cache_ok = 1;
+    if (after.hits < before.hits + 2U)
+    {
+        vmt_fail("PAGE_CACHE", "shared cache hits",
                  before.hits + 2U, after.hits);
+        cache_ok = 0;
+    }
+    if (after.active_mappings != before.active_mappings)
+    {
+        vmt_fail("PAGE_CACHE", "active mappings after process teardown",
+                 before.active_mappings, after.active_mappings);
+        cache_ok = 0;
+    }
     uint32_t reclaimed = vm_page_cache_reclaim(VM_PAGE_CACHE_MAX_ENTRIES);
     vm_page_cache_get_stats(&after);
-    if (reclaimed == 0U || after.active_mappings != before.active_mappings)
+    if (reclaimed == 0U)
     {
-        vmt_fail("PAGE_CACHE", "idle cache reclaim", 1U, reclaimed);
+        vmt_fail("PAGE_CACHE", "idle cache reclaim count", 1U, reclaimed);
+        cache_ok = 0;
+    }
+    if (after.active_mappings != before.active_mappings)
+    {
+        vmt_fail("PAGE_CACHE", "active mappings after idle reclaim",
+                 before.active_mappings, after.active_mappings);
         cache_ok = 0;
     }
     vmt_report("PAGE_CACHE", cache_ok);

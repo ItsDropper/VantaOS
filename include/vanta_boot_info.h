@@ -40,6 +40,23 @@ typedef enum vanta_boot_device_identity_scheme
     VANTA_BOOT_DEVICE_IDENTITY_GPT = 2
 } vanta_boot_device_identity_scheme_t;
 
+/*
+ * EFI Hard Drive Media Device Path MBRType and SignatureType must describe
+ * the same partition format. Reject inconsistent or unsupported pairs rather
+ * than deriving an identity from only one field.
+ */
+static inline uint32_t vanta_boot_device_identity_scheme_from_efi_types(
+    uint8_t mbr_type, uint8_t signature_type)
+{
+    if (mbr_type != signature_type)
+        return VANTA_BOOT_DEVICE_IDENTITY_NONE;
+    if (signature_type == 1U)
+        return VANTA_BOOT_DEVICE_IDENTITY_MBR;
+    if (signature_type == 2U)
+        return VANTA_BOOT_DEVICE_IDENTITY_GPT;
+    return VANTA_BOOT_DEVICE_IDENTITY_NONE;
+}
+
 typedef enum vanta_boot_source
 {
     VANTA_BOOT_SOURCE_UNKNOWN = 0,

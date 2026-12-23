@@ -14,6 +14,8 @@ Not implemented, by design: swapping, copy-on-write, dynamic linking, memory-map
 
 User mappings live in PML4 slot 1 (`PAGING_USER_BASE` = `0x8000000000` through `PAGING_USER_END`, 512 GiB). Everything outside that window — the kernel identity map, heap, MMIO and firmware windows, and the whole canonical upper half — is never resolved by the fault handler.
 
+The kernel heap occupies the shared window `[0xC0000000, 0xC4000000)` (64 MiB), backed by 32 page tables. Kernel code may grow it while a process address space is active: `paging_map_kernel_heap_page()` updates the shared kernel mapping and performs a global TLB shootdown across online CPUs.
+
 ```
 0x8000000000  PAGING_USER_BASE
    ...        ELF segments / flat image / anonymous regions

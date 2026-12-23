@@ -12,7 +12,7 @@ The NVMe driver discovers PCI NVMe controllers and registers supported namespace
 - Direct DMA from validated, mapped caller buffers when every page is present, addressable below 4 GiB, and writable when the controller will write into it; falls back to preallocated DMA buffers when direct mapping is unsafe or unavailable.
 - PRP1/PRP2 and PRP-list construction for multi-page transfers. Each I/O command can transfer up to 16 pages, capped further by Identify Controller MDTS.
 - Up to eight I/O commands are submitted per batch and the submission doorbell is rung once per batch. Completion queue entries are matched by command ID, so commands may complete out of submission order.
-- The completion-to-slot matcher is a host-tested contract: out-of-order IDs resolve to their own active slots, while stale, duplicate, inactive, and already-completed IDs fail closed. The QEMU driver self-test separately exercises the integrated hardware queue path.
+- The completion-to-slot matcher is a host-tested contract: out-of-order IDs resolve to their own active slots, while stale, duplicate, inactive, and already-completed IDs fail closed. The QEMU driver self-test separately exercises the integrated hardware queue path. The same contract now centralizes CQ phase matching, validates the head/phase cursor before indexing the queue, and advances/toggles phase on wrap; host tests cover two full ring epochs and malformed cursors.
 - DMA buffers are preallocated per queue slot to avoid per-I/O allocation. The QEMU driver self-test exercises multi-page transfers, write/readback, flush, out-of-range rejection, and restoration of the scratch range.
 
 ## Filesystem integration

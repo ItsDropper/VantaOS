@@ -46,4 +46,25 @@ static inline ptrdiff_t nvme_completion_find_slot(
     return found;
 }
 
+/* Completion phase is bit zero of the CQE status/phase field. */
+static inline int nvme_completion_phase_ready(uint16_t status_phase,
+                                               uint8_t expected_phase)
+{
+    return (status_phase & 1U) == (expected_phase & 1U);
+}
+
+/* Advance a consumed CQ slot and toggle phase exactly on ring wrap. */
+static inline int nvme_completion_advance(uint16_t *head, uint8_t *phase,
+                                          uint16_t depth)
+{
+    if (!head || !phase || depth < 2U || *head >= depth || *phase > 1U)
+        return 0;
+    ++(*head);
+    if (*head == depth) {
+        *head = 0U;
+        *phase ^= 1U;
+    }
+    return 1;
+}
+
 #endif

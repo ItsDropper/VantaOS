@@ -2,6 +2,10 @@
 
 This document distinguishes what automation actually checks from what is still untested. A green CI run means the listed assertions passed; it does not prove every code path or every hardware configuration works.
 
+## Interrupt vector registry lifecycle
+
+`scripts/test_device_irq.c` compiles the production vector registry with `DEVICE_IRQ_TEST` and exercises vector exhaustion, registration, callback dispatch, release, and concurrent callback/release ordering. Its threaded regression holds a callback in flight while another thread closes the vector; it requires release to observe the closing state and wait until the callback exits before making the vector reusable. This validates the registry's software admission/drain protocol on the host. It does not emulate APIC delivery, prove device-side interrupt masking, or prove that a controller has drained posted MSI/MSI-X messages; each driver must establish those hardware conditions before calling release.
+
 ## Storage integration coverage
 
 The workflow tests ATA-backed filesystem operations in the standard QEMU regression matrix and separately boots a disposable FAT32 image with only an NVMe data device attached. The NVMe-only test requires an explicit FAT32 NVMe backend marker, runs filesystem-level file write/readback, multi-cluster I/O, directory/file mutation tests, reboots using the same image, and checks the persisted probe with mcopy. This proves the filesystem operations used NVMe rather than the ATA device; the driver-only scratch test is separate. Additional disposable-image scenarios verify no-media fallback, rejection of an MBR partition that extends past device capacity, and refusal to mount when both ATA and NVMe contain valid FAT32 volumes.

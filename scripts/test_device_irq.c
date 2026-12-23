@@ -7,9 +7,12 @@
 #include "device_irq.h"
 
 #include <assert.h>
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <string.h>
+
+#define TEST_DISPATCH_CLOSING 0x80000000U
+#define TEST_DISPATCH_COUNT   0x7FFFFFFFU
 
 static unsigned gate_count;
 static unsigned eoi_count;
@@ -17,8 +20,13 @@ static unsigned callback_count;
 static uint8_t callback_vector;
 static void *callback_context;
 static int apic_enabled = 1;
+static volatile uint32_t blocking_handler_entered;
+static volatile uint32_t allow_blocking_handler_exit;
+static volatile uint32_t release_done;
 static void dummy_stub(void) {}
 void (*device_irq_stub_table[DEVICE_IRQ_VECTOR_COUNT])(void);
+
+extern uint32_t device_irq_test_dispatch_state(uint8_t vector);
 
 void idt_set_gate(int number, uint64_t base, uint16_t selector, uint8_t flags)
 {
@@ -29,13 +37,36 @@ void idt_set_gate(int number, uint64_t base, uint16_t selector, uint8_t flags)
 }
 
 int apic_is_enabled(void) { return apic_enabled; }
-void apic_send_eoi(void) { ++eoi_count; }
+void apic_send_eoi(void) { __atomic_add_fetch(&eoi_count, 1U, __ATOMIC_RELAXED); }
 
 static void test_handler(uint8_t vector, void *context)
 {
-    ++callback_count;
+    __atomic_add_fetch(&callback_count, 1U, __ATOMIC_RELAXED);
     callback_vector = vector;
     callback_context = context;
+}
+
+static void blocking_handler(uint8_t vector, void *context)
+{
+    (void)vector;
+    (void)context;
+    __atomic_store_n(&blocking_handler_entered, 1U, __ATOMIC_RELEASE);
+    while (__atomic_load_n(&allow_blocking_handler_exit, __ATOMIC_ACQUIRE) == 0U)
+        __asm__ volatile ("pause" ::: "memory");
+}
+
+static void *dispatch_thread(void *argument)
+{
+    device_irq_dispatch((uint64_t)(uintptr_t)argument);
+    return 0;
+}
+
+static void *release_thread(void *argument)
+{
+    uint8_t vector = (uint8_t)(uintptr_t)argument;
+    assert(device_irq_vector_release(vector));
+    __atomic_store_n(&release_done, 1U, __ATOMIC_RELEASE);
+    return 0;
 }
 
 int main(void)
@@ -83,6 +114,50 @@ int main(void)
     assert(!device_irq_vector_release(test_vector));
     device_irq_dispatch(test_vector);
     assert(callback_count == 1U && eoi_count == 2U);
+
+    /*
+     * Hold a callback open while another thread releases the vector. The
+     * closing bit must become visible with one admitted callback, and release
+     * must not return until that callback has left.
+     */
+    assert(device_irq_vector_claim(&test_vector));
+    assert(test_vector == vectors[0]);
+    assert(device_irq_vector_register(test_vector, blocking_handler, 0));
+    pthread_t dispatcher;
+    pthread_t releaser;
+    assert(pthread_create(&dispatcher, 0, dispatch_thread,
+                          (void *)(uintptr_t)test_vector) == 0);
+    uint32_t spins = 0U;
+    while (__atomic_load_n(&blocking_handler_entered, __ATOMIC_ACQUIRE) == 0U &&
+           spins++ < 100000000U)
+        __asm__ volatile ("pause" ::: "memory");
+    assert(__atomic_load_n(&blocking_handler_entered, __ATOMIC_ACQUIRE) != 0U);
+
+    assert(pthread_create(&releaser, 0, release_thread,
+                          (void *)(uintptr_t)test_vector) == 0);
+    uint32_t state = 0U;
+    spins = 0U;
+    while ((state & TEST_DISPATCH_CLOSING) == 0U &&
+           spins++ < 100000000U) {
+        state = device_irq_test_dispatch_state(test_vector);
+        __asm__ volatile ("pause" ::: "memory");
+    }
+    assert((state & TEST_DISPATCH_CLOSING) != 0U);
+    assert((state & TEST_DISPATCH_COUNT) == 1U);
+    assert(__atomic_load_n(&release_done, __ATOMIC_ACQUIRE) == 0U);
+
+    /* A delivery arriving after closure must not enter the retiring handler. */
+    device_irq_dispatch(test_vector);
+    assert(callback_count == 1U && eoi_count == 3U);
+
+    __atomic_store_n(&allow_blocking_handler_exit, 1U, __ATOMIC_RELEASE);
+    assert(pthread_join(dispatcher, 0) == 0);
+    assert(pthread_join(releaser, 0) == 0);
+    assert(__atomic_load_n(&release_done, __ATOMIC_ACQUIRE) == 1U);
+    assert(device_irq_test_dispatch_state(test_vector) == 0U);
+
+    device_irq_dispatch(test_vector);
+    assert(callback_count == 1U && eoi_count == 5U);
 
     for (size_t i = 1; i < claimed; ++i)
         assert(device_irq_vector_release(vectors[i]));

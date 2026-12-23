@@ -567,9 +567,9 @@ static int syscall_waitpid(struct exception_frame* frame,
          * process is RUNNING again, including when its child exits on another
          * CPU and wakes it with a reschedule IPI.
          */
-        serial_write("VANTAOS_WAITPID_BLOCK\\n");
+        serial_write("VANTAOS_WAITPID_BLOCK\n");
         process_block_until_running(process->pid);
-        serial_write("VANTAOS_WAITPID_RESUME\\n");    }
+        serial_write("VANTAOS_WAITPID_RESUME\n");    }
 }
 
 

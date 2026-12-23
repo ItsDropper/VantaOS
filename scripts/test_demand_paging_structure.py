@@ -77,6 +77,23 @@ check("PAGE_SOFT_DEMAND" in reclaim and "PAGE_SOFT_SHARED" in reclaim and
       "vm_page_cache_release(frame)" in reclaim and "pmm_free_block((void*)frame)" in reclaim,
       "reclaim must release private frames and shared-cache references by leaf ownership")
 
+# 4a. Fresh shared heap leaves must not wait for remote IPIs while kmalloc
+# holds its IRQ-save heap lock. Removing a present mapping still shoots down.
+heap = read("mm/heap.c")
+heap_add = body(heap, "static int heap_add_page(")
+heap_map = body(paging, "int paging_map_fresh_kernel_heap_page(")
+heap_unmap = body(paging, "void paging_unmap_page(")
+check("paging_map_fresh_kernel_heap_page" in heap_add and
+      "paging_map_page(" not in heap_add,
+      "heap growth must use the fresh shared-heap mapping contract")
+check("HEAP_VIRTUAL_BASE" in heap_map and "PAGE_PRESENT" in heap_map and
+      "paging_tlb_shootdown" not in heap_map,
+      "fresh heap mapping must install a bounded present leaf without a TLB shootdown")
+check("paging_tlb_shootdown" in heap_unmap,
+      "removing a present shared kernel mapping must retain global TLB invalidation")
+check("previously-unmapped" in read("include/paging.h"),
+      "fresh heap mapping API must document its never-before-mapped slot contract")
+
 # 5. Destruction detaches tables under the paging lock and frees them after.
 destroy = body(paging, "int paging_destroy_address_space_counted(")
 check(destroy.find("paging_detach_user_page_tables") < destroy.find("paging_lock_release(saved_flags);\n\n    uint32_t freed"),

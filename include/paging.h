@@ -157,6 +157,9 @@ int paging_tlb_shootdown(paging_address_space_t* address_space,
                          uintptr_t virtual_address);
 /* Called only by the dedicated TLB-shootdown IPI handler. */
 void paging_tlb_shootdown_handle_interrupt(void);
+#ifdef VANTAOS_SELF_TEST
+int paging_tlb_shootdown_selftest_pending_service(void);
+#endif
 paging_address_space_t* paging_get_kernel_address_space(void);
 paging_address_space_t* paging_get_current_address_space(void);
 

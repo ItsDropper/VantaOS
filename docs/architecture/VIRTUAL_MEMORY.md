@@ -14,7 +14,7 @@ Not implemented, by design: swapping, copy-on-write, dynamic linking, memory-map
 
 User mappings live in PML4 slot 1 (`PAGING_USER_BASE` = `0x8000000000` through `PAGING_USER_END`, 512 GiB). Everything outside that window — the kernel identity map, heap, MMIO and firmware windows, and the whole canonical upper half — is never resolved by the fault handler.
 
-The kernel heap occupies the shared window `[0xC0000000, 0xC4000000)` (64 MiB), backed by 32 page tables. Kernel code may grow it while a process address space is active: `paging_map_kernel_heap_page()` updates the shared kernel mapping and performs a global TLB shootdown across online CPUs. If a shootdown lock is contended while the caller has interrupts disabled, the CPU services its own pending mailbox synchronously so it can acknowledge an in-flight request without waiting for an IPI it cannot receive.
+The kernel heap occupies the shared window `[0xC0000000, 0xC4000000)` (64 MiB), backed by 32 page tables. Kernel code may grow it while a process address space is active: `paging_map_fresh_kernel_heap_page()` installs a previously-unmapped shared kernel leaf without a TLB shootdown. The API is restricted to fresh slots because x86 does not cache not-present translations; it must not be used to remap an address that was previously present. This matters because `kmalloc()` grows the heap while holding an IRQ-save allocator lock: sending a global IPI there could deadlock against another CPU spinning on that same lock with interrupts disabled. Removing a present heap mapping still uses the normal global TLB shootdown path.
 
 ```
 0x8000000000  PAGING_USER_BASE

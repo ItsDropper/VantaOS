@@ -105,7 +105,7 @@ static void kernel_heap_shared_mapping_probe(void)
     {
         paging_switch_address_space(space);
         ok = paging_get_current_address_space() == space;
-        mapped = paging_map_kernel_heap_page(probe_address,
+        mapped = paging_map_fresh_kernel_heap_page(probe_address,
                                               (uintptr_t)physical);
         ok = mapped && ok;
         if (mapped)

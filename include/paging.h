@@ -84,9 +84,14 @@ uintptr_t paging_firmware_virtual_address(uint64_t physical_address,
                                           uint64_t length);
 int paging_map_mmio_page(uintptr_t virtual_address, uintptr_t physical_address);
 int paging_map_page(uintptr_t virtual_address, uintptr_t physical_address);
-/* Map a shared kernel-heap page from any current address space. */
-int paging_map_kernel_heap_page(uintptr_t virtual_address,
-                                uintptr_t physical_address);
+/*
+ * Install a fresh, previously-unmapped shared kernel-heap page from any
+ * current address space. Not-present translations are not cached, so this
+ * insertion deliberately does not send a cross-CPU TLB shootdown. Never use
+ * this API to remap an address that was previously present.
+ */
+int paging_map_fresh_kernel_heap_page(uintptr_t virtual_address,
+                                      uintptr_t physical_address);
 int paging_map_user_page(paging_address_space_t* address_space,
                          uintptr_t virtual_address,
                          uintptr_t physical_address,

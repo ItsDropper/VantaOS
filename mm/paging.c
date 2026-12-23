@@ -747,8 +747,8 @@ uintptr_t paging_firmware_virtual_address(uint64_t physical_address,
  * servicing a process with that process's CR3 active. The global shootdown
  * invalidates the translation on every online CPU.
  */
-int paging_map_kernel_heap_page(uintptr_t virtual_address,
-                                uintptr_t physical_address)
+int paging_map_fresh_kernel_heap_page(uintptr_t virtual_address,
+                                      uintptr_t physical_address)
 {
     uintptr_t heap_end =
         (uintptr_t)HEAP_VIRTUAL_BASE + (uintptr_t)HEAP_MAX_SIZE;
@@ -780,10 +780,13 @@ int paging_map_kernel_heap_page(uintptr_t virtual_address,
 
     table[table_index] = ((uint64_t)physical_address) |
                          PAGE_PRESENT | PAGE_WRITE;
+    /*
+     * This API only installs a never-before-present heap slot. x86 does not
+     * cache not-present translations, so no CPU can retain an old leaf
+     * translation and a remote IPI would be both unnecessary and unsafe for
+     * callers holding IRQ-save allocator locks. Unmapping still shoots down.
+     */
     paging_lock_release(saved_flags);
-
-    if (!paging_tlb_shootdown(&kernel_address_space, virtual_address))
-        paging_tlb_failure();
     return 1;
 }
 

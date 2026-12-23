@@ -25,9 +25,13 @@ int device_irq_vector_register(uint8_t vector, device_irq_handler_t handler,
                                void *context);
 
 /*
- * Caller must mask/disable the device source before release. Release removes the
- * callback and waits for already-running callbacks to drain. Never call from
- * an interrupt callback or while holding a lock that callback needs.
+ * Caller must mask the device source and prove device-side quiescence before
+ * release. Release closes callback admission, removes the callback, and waits
+ * for callbacks admitted before closure to drain. It cannot identify a stale
+ * device message delivered after the vector is reused, so hardware masking and
+ * its required readback/drain remain the device driver's responsibility.
+ * Never call from an interrupt callback or while holding a lock that callback
+ * needs.
  */
 int device_irq_vector_release(uint8_t vector);
 

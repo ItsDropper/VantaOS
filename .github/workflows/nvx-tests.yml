@@ -1057,7 +1057,7 @@ jobs:
 
       - name: Compile device interrupt registry tests with strict warnings
         run: |
-          gcc -DDEVICE_IRQ_TEST -std=c11 -Wall -Wextra -Werror -Iinclude \
+          gcc -DDEVICE_IRQ_TEST -std=c11 -Wall -Wextra -Werror -pthread -Iinclude \
             scripts/test_device_irq.c arch/x86_64/device_irq.c \
             -o /tmp/vantaos-device-irq-test
 

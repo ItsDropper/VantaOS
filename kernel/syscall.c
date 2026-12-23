@@ -569,7 +569,8 @@ static int syscall_waitpid(struct exception_frame* frame,
          */
         serial_write("VANTAOS_WAITPID_BLOCK\n");
         process_block_until_running(process->pid);
-        serial_write("VANTAOS_WAITPID_RESUME\n");    }
+        serial_write("VANTAOS_WAITPID_RESUME\n");
+    }
 }
 
 

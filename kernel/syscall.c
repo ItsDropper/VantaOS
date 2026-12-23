@@ -561,16 +561,14 @@ static int syscall_waitpid(struct exception_frame* frame,
         }
 
         /*
-         * int 0x80 entered with IF cleared. Temporarily enable interrupts and
-         * halt so the BSP timer can run the normal scheduler path. The parent
-         * is already SLEEPING under the process-table lock, so the scheduler
-         * selects the child; child exit publishes its zombie and wakes us.
-         * Avoid reusing the hardware-IPI entry point as a user software trap:
-         * that stub's return-frame assumptions are specific to interrupt
-         * delivery and are not part of the syscall ABI.
+         * The syscall entered with IF clear. Do not return from HLT on an
+         * unrelated interrupt while this process is still marked SLEEPING.
+         * The scheduler-aware helper keeps this CPU parked until this exact
+         * process is RUNNING again, including when its child exits on another
+         * CPU and wakes it with a reschedule IPI.
          */
         serial_write("VANTAOS_WAITPID_BLOCK\n");
-        __asm__ volatile ("sti; hlt; cli" : : : "memory");
+        process_block_until_running(process->pid);
         serial_write("VANTAOS_WAITPID_RESUME\n");
     }
 }

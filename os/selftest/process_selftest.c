@@ -713,7 +713,7 @@ void os_selftest_pump_gui_wait_probe(void)
     if (queued == 1)
     {
         /* State 2 is the success publication: it is visible only after the
-           event is in the queue, while the pending wake is processed later. */
+           event is in the queue; the waiter is woken explicitly afterward. */
         __atomic_store_n(&gui_wait_probe_event_injected, 2U,
                          __ATOMIC_RELEASE);
         if (gui_server_test_wake_event(pid, window) != 1)

@@ -254,6 +254,17 @@ static int gui_queue_event_locked(gui_window_t* window,
     return queued;
 }
 
+/* Test probes publish their result before making a waiter runnable. */
+static int gui_queue_event_locked_no_wake(
+    gui_window_t* window, const vanta_gui_event_t* event)
+{
+    if (!window || !event)
+        return 0;
+    return gui_event_queue_push(window->events, GUI_EVENT_QUEUE_CAPACITY,
+                                &window->event_head, &window->event_count,
+                                event);
+}
+
 static void gui_emit_simple_event_locked(gui_window_t* window,
                                          uint32_t type)
 {
@@ -730,12 +741,25 @@ int gui_server_test_queue_event(uint32_t pid, uint32_t id,
     gui_window_t* window = gui_find_window_locked(pid, id);
     if (!window)
     {
-        gui_unlock(flags);
+        spinlock_unlock_irqrestore(&gui_lock, flags);
         return -9;
     }
-    int queued = gui_queue_event_locked(window, event);
-    gui_unlock(flags);
+    int queued = gui_queue_event_locked_no_wake(window, event);
+    spinlock_unlock_irqrestore(&gui_lock, flags);
     return queued ? 1 : 0;
+}
+
+int gui_server_test_wake_event(uint32_t pid, uint32_t id)
+{
+    uint64_t flags = spinlock_lock_irqsave(&gui_lock);
+    gui_window_t* window = gui_find_window_locked(pid, id);
+    uint32_t slot = window ? (uint32_t)(window - windows) :
+                             VANTA_GUI_MAX_WINDOWS;
+    spinlock_unlock_irqrestore(&gui_lock, flags);
+    if (slot >= VANTA_GUI_MAX_WINDOWS || !process_is_initialized())
+        return -9;
+    (void)process_wait_queue_wake_all(&gui_window_waiters[slot]);
+    return 1;
 }
 #endif
 

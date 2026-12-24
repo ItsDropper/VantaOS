@@ -127,7 +127,7 @@ def main() -> int:
             "GUI wait failure diagnostics must report the actual event identity and injection state")
     require("queued == 1" in pump and "attempts >= 64U" in pump and
             "__atomic_compare_exchange_n(&gui_wait_probe_event_injected" in pump and
-            "__atomic_store_n(&gui_wait_probe_event_injected, 2U" in pump and
+            "gui_server_test_queue_event_and_publish" in pump and
             "injected == 2U" in coordinator,
             "GUI wait probe must publish success only after enqueue and bound retries")
     gui_server = read("kernel/graphics/gui_server.c")

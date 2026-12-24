@@ -716,6 +716,9 @@ void os_selftest_pump_gui_wait_probe(void)
            event is in the queue, while the pending wake is processed later. */
         __atomic_store_n(&gui_wait_probe_event_injected, 2U,
                          __ATOMIC_RELEASE);
+        if (gui_server_test_wake_event(pid, window) != 1)
+            __atomic_store_n(&gui_wait_probe_injection_failed, 1U,
+                             __ATOMIC_RELEASE);
         return;
     }
 

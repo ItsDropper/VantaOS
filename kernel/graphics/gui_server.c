@@ -254,6 +254,7 @@ static int gui_queue_event_locked(gui_window_t* window,
     return queued;
 }
 
+#ifdef VANTAOS_SELF_TEST
 /* Test probes publish their result before making a waiter runnable. */
 static int gui_queue_event_locked_no_wake(
     gui_window_t* window, const vanta_gui_event_t* event)
@@ -264,6 +265,7 @@ static int gui_queue_event_locked_no_wake(
                                 &window->event_head, &window->event_count,
                                 event);
 }
+#endif
 
 static void gui_emit_simple_event_locked(gui_window_t* window,
                                          uint32_t type)

@@ -131,7 +131,6 @@ def main() -> int:
             "injected == 2U" in coordinator,
             "GUI wait probe must publish success only after enqueue and bound retries")
     gui_server = read("kernel/graphics/gui_server.c")
-    test_enqueue = function_body(gui_server, "gui_server_test_queue_event")
     test_enqueue = function_body(gui_server, "gui_server_test_queue_event_and_publish")
     require("gui_queue_event_locked(window, event)" in test_enqueue and
             "__atomic_store_n(published_state, 2U, __ATOMIC_RELEASE)" in test_enqueue and

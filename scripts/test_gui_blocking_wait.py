@@ -125,9 +125,11 @@ def main() -> int:
     require("GUI_WAIT_PROBE_EVENT_VALUE" in selftest and
             "gui_wait_probe_write_hex32" in coordinator,
             "GUI wait failure diagnostics must report the actual event identity and injection state")
-    require("queued != 1" in pump and "attempts >= 64U" in pump and
-            "__atomic_exchange_n(&gui_wait_probe_event_injected" in pump,
-            "GUI wait probe must publish injection only after enqueue and bound retries")
+    require("queued == 1" in pump and "attempts >= 64U" in pump and
+            "__atomic_compare_exchange_n(&gui_wait_probe_event_injected" in pump and
+            "__atomic_store_n(&gui_wait_probe_event_injected, 2U" in pump and
+            "injected == 2U" in coordinator,
+            "GUI wait probe must publish success only after enqueue and bound retries")
     gui_server = read("kernel/graphics/gui_server.c")
     test_enqueue = function_body(gui_server, "gui_server_test_queue_event")
     require("gui_queue_event_locked(window, event)" in test_enqueue and

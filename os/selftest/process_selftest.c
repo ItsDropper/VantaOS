@@ -709,18 +709,10 @@ void os_selftest_pump_gui_wait_probe(void)
     const vanta_gui_event_t event = {
         GUI_WAIT_PROBE_EVENT_TYPE, 0, 0, GUI_WAIT_PROBE_EVENT_VALUE, 0U
     };
-    int queued = gui_server_test_queue_event(pid, window, &event);
+    int queued = gui_server_test_queue_event_and_publish(
+        pid, window, &event, &gui_wait_probe_event_injected);
     if (queued == 1)
-    {
-        /* State 2 is the success publication: it is visible only after the
-           event is in the queue; the waiter is woken explicitly afterward. */
-        __atomic_store_n(&gui_wait_probe_event_injected, 2U,
-                         __ATOMIC_RELEASE);
-        if (gui_server_test_wake_event(pid, window) != 1)
-            __atomic_store_n(&gui_wait_probe_injection_failed, 1U,
-                             __ATOMIC_RELEASE);
         return;
-    }
 
     /* State 1 was only a reservation, never evidence of successful enqueue. */
     __atomic_store_n(&gui_wait_probe_event_injected, 0U,

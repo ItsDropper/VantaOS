@@ -17,6 +17,7 @@
 #include "storage_driver.h"
 #include "timer.h"
 #include "nvme_timeout.h"
+#include "nvme_completion.h"
 
 #include <stdint.h>
 #include <stddef.h>
@@ -295,10 +296,14 @@ static int wait_completion(nvme_controller_t* c, int admin,
                                        &last_ms, &stalled_spins))
             break;
 
+        if (!nvme_completion_cursor_valid(*head, *phase, c->queue_depth)) {
+            c->failed = 1U;
+            return 0;
+        }
         nvme_completion_t completion;
         uint16_t status_phase = queue[*head].status_phase;
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        if ((status_phase & 1U) == *phase) {
+        if (nvme_completion_phase_ready(status_phase, *phase)) {
             completion.result = queue[*head].result;
             completion.reserved = queue[*head].reserved;
             completion.submission_head = queue[*head].submission_head;
@@ -312,9 +317,10 @@ static int wait_completion(nvme_controller_t* c, int admin,
             if (result)
                 *result = completion.result;
             uint16_t status = completion.status_phase >> 1U;
-            *head = (uint16_t)((*head + 1U) % c->queue_depth);
-            if (*head == 0U)
-                *phase ^= 1U;
+            if (!nvme_completion_advance(head, phase, c->queue_depth)) {
+                c->failed = 1U;
+                return 0;
+            }
             *doorbell = *head;
             __asm__ volatile ("" ::: "memory");
             if (status != 0U) {
@@ -607,6 +613,13 @@ static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
     }
 #endif
 
+    nvme_completion_slot_state_t slot_states[NVME_IO_SLOTS];
+    for (uint32_t i = 0U; i < NVME_IO_SLOTS; ++i) {
+        slot_states[i].command_id = c->io_slots[i].command_id;
+        slot_states[i].active = c->io_slots[i].active;
+        slot_states[i].completed = c->io_slots[i].completed;
+    }
+
     while (completed < pending) {
         if (nvme_wait_deadline_expired(start_ms, timeout_ms,
                                        &last_ms, &stalled_spins))
@@ -616,10 +629,15 @@ static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
             return 0;
         }
 
+        if (!nvme_completion_cursor_valid(c->io_head, c->io_phase,
+                                         c->queue_depth)) {
+            c->failed = 1U;
+            return 0;
+        }
         nvme_completion_t completion;
         uint16_t status_phase = queue[c->io_head].status_phase;
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        if ((status_phase & 1U) != c->io_phase) {
+        if (!nvme_completion_phase_ready(status_phase, c->io_phase)) {
             __asm__ volatile ("pause");
             continue;
         }
@@ -629,25 +647,22 @@ static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
         completion.submission_id = queue[c->io_head].submission_id;
         completion.command_id = queue[c->io_head].command_id;
         completion.status_phase = status_phase;
-        nvme_io_slot_t* found = 0;
-        for (uint32_t i = 0U; i < NVME_IO_SLOTS; ++i) {
-            nvme_io_slot_t* candidate = &c->io_slots[i];
-            if (candidate->active && !candidate->completed &&
-                candidate->command_id == completion.command_id) {
-                found = candidate;
-                break;
-            }
-        }
-        if (!found) {
+        ptrdiff_t slot_index = nvme_completion_find_slot(
+            slot_states, NVME_IO_SLOTS, completion.command_id);
+        if (slot_index < 0) {
             c->failed = 1U;
             return 0;
         }
+        nvme_io_slot_t* found = &c->io_slots[(size_t)slot_index];
         found->completed = 1U;
+        slot_states[(size_t)slot_index].completed = 1U;
         found->success = ((completion.status_phase >> 1U) == 0U);
         ++completed;
-        c->io_head = (uint16_t)((c->io_head + 1U) % c->queue_depth);
-        if (c->io_head == 0U)
-            c->io_phase ^= 1U;
+        if (!nvme_completion_advance(&c->io_head, &c->io_phase,
+                                    c->queue_depth)) {
+            c->failed = 1U;
+            return 0;
+        }
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         *c->io_completion_doorbell = c->io_head;
     }

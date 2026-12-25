@@ -721,19 +721,23 @@ int gui_server_wait_event(uint32_t pid, uint32_t id,
 }
 
 #ifdef VANTAOS_SELF_TEST
-int gui_server_test_queue_event(uint32_t pid, uint32_t id,
-                                const vanta_gui_event_t* event)
+int gui_server_test_queue_event_and_publish(
+    uint32_t pid, uint32_t id, const vanta_gui_event_t* event,
+    volatile uint32_t* published_state)
 {
-    if (!event)
+    if (!event || !published_state)
         return -14;
     uint64_t flags = spinlock_lock_irqsave(&gui_lock);
     gui_window_t* window = gui_find_window_locked(pid, id);
     if (!window)
     {
-        gui_unlock(flags);
+        spinlock_unlock_irqrestore(&gui_lock, flags);
         return -9;
     }
     int queued = gui_queue_event_locked(window, event);
+    if (queued)
+        __atomic_store_n(published_state, 2U, __ATOMIC_RELEASE);
+    /* gui_unlock wakes waiters only after the success state is published. */
     gui_unlock(flags);
     return queued ? 1 : 0;
 }

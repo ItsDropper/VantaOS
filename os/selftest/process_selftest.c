@@ -633,7 +633,7 @@ static void gui_wait_probe_coordinator_entry(void)
                 &gui_wait_probe_event_injected, __ATOMIC_ACQUIRE);
             uint32_t injection_failed = __atomic_load_n(
                 &gui_wait_probe_injection_failed, __ATOMIC_ACQUIRE);
-            event_ok = event_received && injected == 1U &&
+            event_ok = event_received && injected == 2U &&
                        injection_failed == 0U;
             if (!event_ok)
             {
@@ -700,24 +700,26 @@ void os_selftest_pump_gui_wait_probe(void)
 
     uint32_t attempts = __atomic_add_fetch(
         &gui_wait_probe_injection_attempts, 1U, __ATOMIC_ACQ_REL);
-    if (__atomic_exchange_n(&gui_wait_probe_event_injected, 1U,
-                            __ATOMIC_ACQ_REL) != 0U)
+    uint32_t expected = 0U;
+    if (!__atomic_compare_exchange_n(&gui_wait_probe_event_injected,
+                                     &expected, 1U, 0,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
         return;
 
     const vanta_gui_event_t event = {
         GUI_WAIT_PROBE_EVENT_TYPE, 0, 0, GUI_WAIT_PROBE_EVENT_VALUE, 0U
     };
-    int queued = gui_server_test_queue_event(pid, window, &event);
-    if (queued != 1)
-    {
-        /* Reopen the retry gate if the queue was full; the flag is set before
-           enqueue so a successful wake cannot race the coordinator's check. */
-        __atomic_store_n(&gui_wait_probe_event_injected, 0U,
+    int queued = gui_server_test_queue_event_and_publish(
+        pid, window, &event, &gui_wait_probe_event_injected);
+    if (queued == 1)
+        return;
+
+    /* State 1 was only a reservation, never evidence of successful enqueue. */
+    __atomic_store_n(&gui_wait_probe_event_injected, 0U,
+                     __ATOMIC_RELEASE);
+    if (queued < 0 || attempts >= 64U)
+        __atomic_store_n(&gui_wait_probe_injection_failed, 1U,
                          __ATOMIC_RELEASE);
-        if (queued < 0 || attempts >= 64U)
-            __atomic_store_n(&gui_wait_probe_injection_failed, 1U,
-                             __ATOMIC_RELEASE);
-    }
 }
 
 static void gui_dead_owner_cleanup_probe(void)

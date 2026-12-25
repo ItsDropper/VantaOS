@@ -125,14 +125,21 @@ def main() -> int:
     require("GUI_WAIT_PROBE_EVENT_VALUE" in selftest and
             "gui_wait_probe_write_hex32" in coordinator,
             "GUI wait failure diagnostics must report the actual event identity and injection state")
-    require("queued != 1" in pump and "attempts >= 64U" in pump and
-            "__atomic_exchange_n(&gui_wait_probe_event_injected" in pump,
-            "GUI wait probe must publish injection only after enqueue and bound retries")
+    require("queued == 1" in pump and "attempts >= 64U" in pump and
+            "__atomic_compare_exchange_n(&gui_wait_probe_event_injected" in pump and
+            "gui_server_test_queue_event_and_publish" in pump and
+            "injected == 2U" in coordinator,
+            "GUI wait probe must publish success only after enqueue and bound retries")
     gui_server = read("kernel/graphics/gui_server.c")
-    test_enqueue = function_body(gui_server, "gui_server_test_queue_event")
+    test_enqueue = function_body(gui_server, "gui_server_test_queue_event_and_publish")
     require("gui_queue_event_locked(window, event)" in test_enqueue and
+            "__atomic_store_n(published_state, 2U, __ATOMIC_RELEASE)" in test_enqueue and
+            test_enqueue.index("__atomic_store_n(published_state, 2U") <
+            test_enqueue.index("gui_unlock(flags)") and
             "previous_count" not in test_enqueue,
-            "GUI test injection must report actual enqueue success, including full-queue replacement")
+            "GUI test injection must publish success under gui_lock before gui_unlock wakes waiters")
+    require("gui_server_test_queue_event_and_publish" in pump,
+            "GUI wait probe must use the serialized enqueue-and-publish API")
     require("gui_server_test_queue_event" in selftest and
             "os_selftest_start_gui_wait_probe" in selftest and
             "os_selftest_pump_gui_wait_probe" in selftest and

@@ -139,6 +139,49 @@ static nvx_hwval_stage_status_t st_gsp_rm(void *c, nvx_hwval_stage_record_t *r)
     return NVX_HWVAL_PASS;
 }
 
+static nvx_hwval_stage_status_t st_rm_device_objects(
+    void *c,nvx_hwval_stage_record_t *r)
+{
+    const nvx_gsp_adapter_progress_t *p;
+    uint32_t flags;
+    int rc;
+    (void)c;
+    rc=nvx_gsp_adapter_create_core_objects();
+    p=prog();
+    flags=(uint32_t)(p->rm.client_created?1U:0U)|
+        (uint32_t)(p->rm.device_created?2U:0U)|
+        (uint32_t)(p->rm.vaspace_created?4U:0U);
+    nvx_hwval_add_u64(r,"rm_create_status",p->rm.create_status);
+    nvx_hwval_add_u64(r,"rm_client_handle",p->rm.client_handle);
+    nvx_hwval_add_u64(r,"rm_device_handle",p->rm.device_handle);
+    nvx_hwval_add_u64(r,"rm_vaspace_handle",p->rm.vaspace_handle);
+    nvx_hwval_add_u64(r,"rm_object_flags",flags);
+    nvx_hwval_add_u64(r,"rm_in_flight_stage",p->rm.in_flight_stage);
+    nvx_hwval_add_u64(r,"independent_rpc_validated",
+        p->rm.independent_rpc_validated);
+    nvx_hwval_add_u64(r,"client_alloc_status",p->rm.operation[0].status);
+    nvx_hwval_add_u64(r,"client_alloc_remote_status",
+        p->rm.operation[0].remote_status);
+    nvx_hwval_add_u64(r,"client_alloc_response_size",
+        p->rm.operation[0].response_size);
+    nvx_hwval_add_u64(r,"device_alloc_status",p->rm.operation[1].status);
+    nvx_hwval_add_u64(r,"device_alloc_remote_status",
+        p->rm.operation[1].remote_status);
+    nvx_hwval_add_u64(r,"device_alloc_response_size",
+        p->rm.operation[1].response_size);
+    nvx_hwval_add_u64(r,"vaspace_alloc_status",p->rm.operation[2].status);
+    nvx_hwval_add_u64(r,"vaspace_alloc_remote_status",
+        p->rm.operation[2].remote_status);
+    nvx_hwval_add_u64(r,"vaspace_alloc_response_size",
+        p->rm.operation[2].response_size);
+
+    if(rc!=0||flags!=7U||!nvx_gsp_adapter_rm_progress_complete(&p->rm)) {
+        r->reason="RM core-object allocation lacks three decoded successful responses";
+        return NVX_HWVAL_FAIL;
+    }
+    return NVX_HWVAL_PASS;
+}
+
 /* ---- Teardown ------------------------------------------------------------ */
 
 static int hw_touched(void *c)
@@ -152,17 +195,36 @@ static int do_teardown(void *c, nvx_hwval_stage_record_t *r)
     (void)c;
     int rc = nvx_gsp_adapter_stop(g_io);
     const nvx_gsp_adapter_progress_t *p = prog();
+    uint32_t rm_flags=(uint32_t)(p->rm.client_created?1U:0U)|
+        (uint32_t)(p->rm.device_created?2U:0U)|
+        (uint32_t)(p->rm.vaspace_created?4U:0U);
     nvx_hwval_add_u64(r, "shutdown_status", p->shutdown_status);
     nvx_hwval_add_u64(r, "gsp_quiesce_result", p->quiesce_gsp.result);
-    nvx_hwval_add_u64(r, "gsp_hwcfg2_before", p->quiesce_gsp.hwcfg2_before);
     nvx_hwval_add_u64(r, "gsp_hwcfg2_after", p->quiesce_gsp.hwcfg2_after);
     nvx_hwval_add_u64(r, "gsp_riscv_cpuctl_after", p->quiesce_gsp.riscv_cpuctl_after);
     nvx_hwval_add_u64(r, "sec2_quiesce_result", p->quiesce_sec2.result);
     nvx_hwval_add_u64(r, "sec2_cpuctl_after", p->quiesce_sec2.cpuctl_after);
-    /* Scope: SEC2/GSP only. CE/GR engines and channels are not covered. */
     nvx_hwval_add_u64(r, "scope_sec2_gsp_only", 1U);
+    nvx_hwval_add_u64(r, "rm_destroy_status",p->rm.destroy_status);
+    nvx_hwval_add_u64(r, "rm_object_flags",rm_flags);
+    nvx_hwval_add_u64(r, "rm_in_flight_stage",p->rm.in_flight_stage);
+    nvx_hwval_add_u64(r, "free_vaspace_result",
+        ((uint64_t)p->rm.operation[3].status<<32U)|
+        p->rm.operation[3].remote_status);
+    nvx_hwval_add_u64(r, "free_vaspace_response_size",
+        p->rm.operation[3].response_size);
+    nvx_hwval_add_u64(r, "free_device_result",
+        ((uint64_t)p->rm.operation[4].status<<32U)|
+        p->rm.operation[4].remote_status);
+    nvx_hwval_add_u64(r, "free_device_response_size",
+        p->rm.operation[4].response_size);
+    nvx_hwval_add_u64(r, "free_client_result",
+        ((uint64_t)p->rm.operation[5].status<<32U)|
+        p->rm.operation[5].remote_status);
+    nvx_hwval_add_u64(r, "free_client_response_size",
+        p->rm.operation[5].response_size);
     if (rc != 0)
-        r->reason = "quiescence not proven; DMA retained";
+        r->reason = "RM object release or quiescence not proven; DMA retained";
     return rc == 0;
 }
 
@@ -196,8 +258,7 @@ int nvx_hwval_kernel_run(const nvx_bringup_io_t *io, const char *firmware_versio
     ops.stage[2] = st_safe_init;
     ops.stage[3] = st_firmware;
     ops.stage[4] = st_gsp_rm;
-    ops.not_implemented_reason[5] =
-        "RM device creation is not wired to the hardware session; first independent RPC unvalidated";
+    ops.stage[5] = st_rm_device_objects;
     ops.not_implemented_reason[6] =
         "RM system memory/CTXDMA/NVOS46 lifecycle is host-tested only; no CPU mapping path";
     ops.not_implemented_reason[7] =

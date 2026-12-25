@@ -18,7 +18,7 @@
  * must validate magic, version, and size before using the structure.
  */
 #define VANTA_BOOT_INFO_MAGIC 0x56424F49U /* "VBOI" */
-#define VANTA_BOOT_INFO_VERSION 3U
+#define VANTA_BOOT_INFO_VERSION 4U
 #define VANTA_BOOT_INFO_MAX_MEMORY_REGIONS 256U
 
 #define VANTA_BOOT_FLAG_MEMORY_MAP_VALID      (1U << 0)
@@ -30,6 +30,32 @@
 #define VANTA_BOOT_FLAG_STORAGE_READ_ONLY    (1U << 5)
 /* Explicit UEFI LoadOptions request to enter the interactive recovery UI. */
 #define VANTA_BOOT_FLAG_RECOVERY_REQUESTED    (1U << 6)
+/* Firmware identified the partition containing the loaded EFI application. */
+#define VANTA_BOOT_FLAG_DEVICE_IDENTITY_VALID  (1U << 7)
+
+typedef enum vanta_boot_device_identity_scheme
+{
+    VANTA_BOOT_DEVICE_IDENTITY_NONE = 0,
+    VANTA_BOOT_DEVICE_IDENTITY_MBR = 1,
+    VANTA_BOOT_DEVICE_IDENTITY_GPT = 2
+} vanta_boot_device_identity_scheme_t;
+
+/*
+ * EFI Hard Drive Media Device Path MBRType and SignatureType must describe
+ * the same partition format. Reject inconsistent or unsupported pairs rather
+ * than deriving an identity from only one field.
+ */
+static inline uint32_t vanta_boot_device_identity_scheme_from_efi_types(
+    uint8_t mbr_type, uint8_t signature_type)
+{
+    if (mbr_type != signature_type)
+        return VANTA_BOOT_DEVICE_IDENTITY_NONE;
+    if (signature_type == 1U)
+        return VANTA_BOOT_DEVICE_IDENTITY_MBR;
+    if (signature_type == 2U)
+        return VANTA_BOOT_DEVICE_IDENTITY_GPT;
+    return VANTA_BOOT_DEVICE_IDENTITY_NONE;
+}
 
 typedef enum vanta_boot_source
 {
@@ -97,6 +123,14 @@ typedef struct vanta_boot_info
     uint64_t legacy_info_length;
     uint64_t legacy_mmap_address;
     uint64_t legacy_mmap_length;
+
+    /* EFI Hard Drive Media Device Path identity for the loaded application. */
+    uint32_t boot_device_identity_scheme;
+    uint32_t boot_device_partition_number;
+    uint64_t boot_device_partition_start_lba;
+    uint64_t boot_device_partition_size_lba;
+    /* GPT: 16-byte unique partition GUID. MBR: first four bytes are disk ID. */
+    uint8_t boot_device_signature[16];
 } vanta_boot_info_t;
 
 /*

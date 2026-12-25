@@ -203,6 +203,11 @@ static int partition_device_scan_disk_unlocked(block_device_t *disk)
         part->block.parent_device = &disk->core;
         part->block.partition_scheme = found[i].scheme;
         part->block.partition_type = found[i].mbr_type;
+        part->block.partition_start_lba = found[i].start_lba;
+        part->block.partition_size_lba = found[i].sector_count;
+        for (size_t j = 0U; j < 4U; ++j)
+            part->block.partition_mbr_disk_signature[j] =
+                found[i].mbr_disk_signature[j];
         for (size_t j = 0U; j < 16U; ++j) {
             part->block.partition_type_guid[j] = found[i].type_guid[j];
             part->block.partition_unique_guid[j] = found[i].unique_guid[j];

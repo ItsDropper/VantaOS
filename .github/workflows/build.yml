@@ -632,6 +632,13 @@ jobs:
             -o /tmp/vantaos-fat32-staged-replace-test
           /tmp/vantaos-fat32-staged-replace-test
 
+      - name: Test firmware-selected FAT32 boot volume identity
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -DVANTAOS_SELF_TEST -Iinclude -Ifs \
+            scripts/test_fat32_boot_volume.c fs/fat32.c fs/fat32_lfn.c \
+            -o /tmp/vantaos-fat32-boot-volume-test
+          /tmp/vantaos-fat32-boot-volume-test
+
       - name: Compile strict serial log ring tests
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -Iinclude \

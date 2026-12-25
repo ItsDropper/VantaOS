@@ -24,6 +24,39 @@ static inline void invalidate_page(uintptr_t address)
 }
 
 /*
+ * Service a published mailbox without EOI. A caller that entered with IF=0
+ * cannot wait for the IPI handler while contending for the shootdown lock:
+ * the lock owner may be waiting for this CPU's acknowledgement. The
+ * invalidation itself is safe to perform synchronously in that critical
+ * section; a later delivered IPI will observe an empty mailbox and EOI.
+ */
+static void paging_tlb_shootdown_service_pending(cpu_local_t* local)
+{
+    if (!local || local->self != local || local->online == 0U)
+        return;
+
+    uint32_t pending = __atomic_exchange_n(
+        &local->tlb_request_pending, 0U, __ATOMIC_ACQUIRE);
+    if (pending == 0U)
+        return;
+
+    uint64_t generation = __atomic_load_n(
+        &local->tlb_request_generation, __ATOMIC_RELAXED);
+    paging_address_space_t* target_space = __atomic_load_n(
+        &local->tlb_address_space, __ATOMIC_RELAXED);
+    uintptr_t address = __atomic_load_n(
+        &local->tlb_address, __ATOMIC_RELAXED);
+
+    if (!target_space ||
+        __atomic_load_n(&local->current_address_space,
+                        __ATOMIC_ACQUIRE) == target_space)
+        invalidate_page(address);
+
+    __atomic_store_n(&local->tlb_ack_generation, generation,
+                     __ATOMIC_RELEASE);
+}
+
+/*
  * One outstanding shootdown is allowed globally until every targeted CPU has
  * acknowledged it. This keeps the per-CPU mailbox single-slot and prevents a
  * later request from overwriting an unacknowledged invalidation.
@@ -52,17 +85,20 @@ int paging_tlb_shootdown(paging_address_space_t* address_space,
      * interrupts only after acquiring the lock, and only restore their prior
      * state when leaving the critical section.
      */
+    cpu_local_t* current = cpu_local_current();
     uint32_t spins = 0;
     while (__atomic_exchange_n(&tlb_shootdown_lock, 1U,
                                __ATOMIC_ACQUIRE) != 0U)
     {
+        if ((saved_flags & (1ULL << 9)) == 0U && current &&
+            __atomic_load_n(&current->tlb_request_pending,
+                            __ATOMIC_ACQUIRE) != 0U)
+            paging_tlb_shootdown_service_pending(current);
         if (spins++ >= TLB_SHOOTDOWN_SPIN_LIMIT)
             return 0;
         __asm__ volatile ("pause" ::: "memory");
     }
     __asm__ volatile ("cli" ::: "memory");
-
-    cpu_local_t* current = cpu_local_current();
     if (current && current->self == current &&
         (global_mapping ||
          __atomic_load_n(&current->current_address_space, __ATOMIC_ACQUIRE) ==
@@ -161,34 +197,76 @@ int paging_tlb_shootdown(paging_address_space_t* address_space,
 
 void paging_tlb_shootdown_handle_interrupt(void)
 {
-    cpu_local_t* local = cpu_local_current();
-    if (local && local->self == local && local->online != 0U)
-    {
-        /*
-         * Do not infer whether a request is new by comparing generation
-         * numbers: every finite generation counter eventually repeats. The
-         * serialized mailbox has an explicit one-shot pending state instead.
-         */
-        uint32_t pending = __atomic_exchange_n(
-            &local->tlb_request_pending, 0U, __ATOMIC_ACQUIRE);
-        if (pending != 0U)
-        {
-            uint64_t generation = __atomic_load_n(
-                &local->tlb_request_generation, __ATOMIC_RELAXED);
-            paging_address_space_t* target_space = __atomic_load_n(
-                &local->tlb_address_space, __ATOMIC_RELAXED);
-            uintptr_t address = __atomic_load_n(
-                &local->tlb_address, __ATOMIC_RELAXED);
-
-            if (!target_space ||
-                __atomic_load_n(&local->current_address_space,
-                                __ATOMIC_ACQUIRE) == target_space)
-                invalidate_page(address);
-
-            __atomic_store_n(&local->tlb_ack_generation, generation,
-                             __ATOMIC_RELEASE);
-        }
-    }
+    paging_tlb_shootdown_service_pending(cpu_local_current());
     apic_send_eoi();
 }
+
+#ifdef VANTAOS_SELF_TEST
+int paging_tlb_shootdown_selftest_pending_service(void)
+{
+    uint64_t saved_flags;
+    __asm__ volatile ("pushfq; popq %0" : "=r"(saved_flags));
+    cpu_local_t* local = cpu_local_current();
+    if (!local || local->self != local || local->online == 0U)
+        return 0;
+
+    uint32_t spins = 0U;
+    while (__atomic_exchange_n(&tlb_shootdown_lock, 1U,
+                               __ATOMIC_ACQUIRE) != 0U)
+    {
+        if ((saved_flags & (1ULL << 9)) == 0U &&
+            __atomic_load_n(&local->tlb_request_pending,
+                            __ATOMIC_ACQUIRE) != 0U)
+            paging_tlb_shootdown_service_pending(local);
+        if (spins++ >= TLB_SHOOTDOWN_SPIN_LIMIT)
+            return 0;
+        __asm__ volatile ("pause" ::: "memory");
+    }
+    __asm__ volatile ("cli" ::: "memory");
+
+    if (__atomic_load_n(&local->tlb_request_pending,
+                        __ATOMIC_ACQUIRE) != 0U)
+    {
+        __atomic_store_n(&tlb_shootdown_lock, 0U, __ATOMIC_RELEASE);
+        if (saved_flags & (1ULL << 9))
+            __asm__ volatile ("sti" ::: "memory");
+        return 0;
+    }
+
+    paging_address_space_t* old_space = __atomic_load_n(
+        &local->tlb_address_space, __ATOMIC_RELAXED);
+    uintptr_t old_address = __atomic_load_n(
+        &local->tlb_address, __ATOMIC_RELAXED);
+    uint64_t old_generation = __atomic_load_n(
+        &local->tlb_request_generation, __ATOMIC_RELAXED);
+    uint64_t old_ack = __atomic_load_n(
+        &local->tlb_ack_generation, __ATOMIC_RELAXED);
+    uint64_t test_generation = old_ack + 1U;
+    if (test_generation == 0U)
+        test_generation = 1U;
+
+    __atomic_store_n(&local->tlb_address_space, NULL, __ATOMIC_RELAXED);
+    __atomic_store_n(&local->tlb_address, (uintptr_t)0xC0000000ULL,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&local->tlb_request_generation, test_generation,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&local->tlb_request_pending, 1U, __ATOMIC_RELEASE);
+    paging_tlb_shootdown_service_pending(local);
+
+    int ok = __atomic_load_n(&local->tlb_request_pending,
+                             __ATOMIC_ACQUIRE) == 0U &&
+             __atomic_load_n(&local->tlb_ack_generation,
+                             __ATOMIC_ACQUIRE) == test_generation;
+
+    __atomic_store_n(&local->tlb_address_space, old_space, __ATOMIC_RELAXED);
+    __atomic_store_n(&local->tlb_address, old_address, __ATOMIC_RELAXED);
+    __atomic_store_n(&local->tlb_request_generation, old_generation,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&local->tlb_ack_generation, old_ack, __ATOMIC_RELAXED);
+    __atomic_store_n(&tlb_shootdown_lock, 0U, __ATOMIC_RELEASE);
+    if (saved_flags & (1ULL << 9))
+        __asm__ volatile ("sti" ::: "memory");
+    return ok;
+}
+#endif
 

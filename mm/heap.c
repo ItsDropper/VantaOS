@@ -9,6 +9,7 @@
 #include "paging.h"
 #include "pmm.h"
 #include "spinlock.h"
+#include "serial.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -126,17 +127,30 @@ static void merge_free_blocks(void)
 static int heap_add_page(void)
 {
     if (heap_pages >= HEAP_MAX_SIZE / PAGE_SIZE)
+    {
+#ifdef VANTAOS_SELF_TEST
+        serial_write("VANTAOS_HEAP_GROW_FAIL_LIMIT\n");
+#endif
         return 0;
+    }
 
     void* physical = pmm_alloc_block_any();
 
     if (!physical)
+    {
+#ifdef VANTAOS_SELF_TEST
+        serial_write("VANTAOS_HEAP_GROW_FAIL_PMM_ALLOC\n");
+#endif
         return 0;
+    }
     uint64_t physical_address = paging_virtual_to_physical(
         (uintptr_t)physical, PAGE_SIZE);
     if (physical_address == UINT64_MAX)
     {
         pmm_free_block(physical);
+#ifdef VANTAOS_SELF_TEST
+        serial_write("VANTAOS_HEAP_GROW_FAIL_PHYSICAL_CONVERSION\n");
+#endif
         return 0;
     }
 
@@ -144,10 +158,13 @@ static int heap_add_page(void)
         HEAP_VIRTUAL_BASE +
         (uintptr_t)heap_pages * PAGE_SIZE;
 
-    if (!paging_map_page(virtual_address,
-                         (uintptr_t)physical_address))
+    if (!paging_map_fresh_kernel_heap_page(virtual_address,
+                                    (uintptr_t)physical_address))
     {
         pmm_free_block(physical);
+#ifdef VANTAOS_SELF_TEST
+        serial_write("VANTAOS_HEAP_GROW_FAIL_KERNEL_MAPPING\n");
+#endif
         return 0;
     }
 
@@ -170,7 +187,12 @@ static int heap_add_page(void)
     while (block->next)
     {
         if (!block_is_valid(block))
+        {
+#ifdef VANTAOS_SELF_TEST
+            serial_write("VANTAOS_HEAP_GROW_FAIL_BLOCK_CHAIN\n");
+#endif
             return 0;
+        }
 
         block = block->next;
     }

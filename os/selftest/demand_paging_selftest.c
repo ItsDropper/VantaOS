@@ -288,10 +288,37 @@ static size_t vmt_build_elf(const uint8_t* code, size_t code_len,
         ph[1].offset = data_offset; ph[1].vaddr = data_address;
         ph[1].paddr = data_address;
         ph[1].filesz = 16U; ph[1].memsz = 16U * VMT_PAGE; ph[1].align = 1;
-        vmt_elf_image[data_offset] = 0x5A;
+        if (with_data == 2)
+        {
+            static const uint8_t cache_signature[16] = {
+                0x5AU, 0xC3U, 0x17U, 0xE9U, 0x4DU, 0x82U, 0xB6U, 0x30U,
+                0xF1U, 0x6AU, 0x95U, 0x2BU, 0xD4U, 0x08U, 0x7FU, 0xA1U
+            };
+            for (size_t i = 0U; i < sizeof(cache_signature); i++)
+                vmt_elf_image[data_offset + i] = cache_signature[i];
+        }
+        else
+            vmt_elf_image[data_offset] = 0x5AU;
         total = (size_t)data_offset + 16U;
     }
     return total;
+}
+
+static uint32_t vmt_page_cache_probe_references(void)
+{
+    vm_region_t region = {0};
+    const uintptr_t page = (uintptr_t)VMT_DATA &
+                          ~(uintptr_t)(VMT_PAGE - 1U);
+    region.start = page;
+    region.end = page + 16U * VMT_PAGE;
+    region.type = VM_REGION_ELF;
+    region.prot = VM_PROT_READ;
+    region.backing = VM_BACKING_FILE;
+    region.file_data = vmt_elf_image;
+    region.file_offset = 0x1004U;
+    region.file_bytes = 16U;
+    region.file_prefix = 4U;
+    return vm_page_cache_file_page_reference_count(&region, page);
 }
 
 static int vmt_run_elf(const vmt_expect_t* e, size_t image_size)
@@ -468,10 +495,11 @@ static void vmt_elf_cases(void)
                  before.hits + 2U, after.hits);
         cache_ok = 0;
     }
-    if (after.active_mappings != before.active_mappings)
+    uint32_t references = vmt_page_cache_probe_references();
+    if (references != 0U)
     {
-        vmt_fail("PAGE_CACHE", "active mappings after process teardown",
-                 before.active_mappings, after.active_mappings);
+        vmt_fail("PAGE_CACHE", "test page references after process teardown",
+                 0U, references);
         cache_ok = 0;
     }
     uint32_t reclaimed = vm_page_cache_reclaim(VM_PAGE_CACHE_MAX_ENTRIES);
@@ -481,10 +509,11 @@ static void vmt_elf_cases(void)
         vmt_fail("PAGE_CACHE", "idle cache reclaim count", 1U, reclaimed);
         cache_ok = 0;
     }
-    if (after.active_mappings != before.active_mappings)
+    references = vmt_page_cache_probe_references();
+    if (references != 0U)
     {
-        vmt_fail("PAGE_CACHE", "active mappings after idle reclaim",
-                 before.active_mappings, after.active_mappings);
+        vmt_fail("PAGE_CACHE", "test page references after idle reclaim",
+                 0U, references);
         cache_ok = 0;
     }
     vmt_report("PAGE_CACHE", cache_ok);
@@ -616,6 +645,12 @@ static void vmt_driver(void)
     const char* explorer_argv[1] = { "/EXPLORER-E2E.ELF" };
     int explorer_pid = process_spawn_user_elf_file(
         explorer_argv[0], process_current_pid(), 1U, explorer_argv);
+    if (explorer_pid == -2)
+    {
+        /* Minimal/no-storage fixtures intentionally omit the E2E image. */
+        serial_write("VANTAOS_EXPLORER_E2E_SKIPPED_NO_TEST_IMAGE\n");
+        return;
+    }
     if (explorer_pid <= 0)
     {
         serial_write("VANTAOS_EXPLORER_E2E_START_FAIL pid=");

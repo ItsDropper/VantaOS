@@ -164,7 +164,7 @@ int main(void)
     bsp_apic_id = 0x100U;
     assert(nvx_irq_route_enable(&route) ==
            NVX_IRQ_ROUTE_DESTINATION_UNSUPPORTED);
-    assert(map_calls == 0U && route.table_mapping == 0U && !route.enabled);
+    assert(map_calls == 0U && route.table_mapping == 0 && !route.enabled);
     assert((config_space[0x62U / 4U] & 0xC0000000U) == 0U);
     bsp_apic_id = 255U; /* The largest representable destination is valid. */
 

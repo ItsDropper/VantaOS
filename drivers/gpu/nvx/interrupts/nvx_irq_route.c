@@ -91,9 +91,13 @@ static nvx_irq_route_status_t nvx_irq_enable_msix(nvx_irq_route_t *route)
     uint64_t physical;
     volatile uint32_t *table;
     uint32_t address;
+    uint32_t apic_id;
 
     if ((control & 0x8000U) != 0U)
         return NVX_IRQ_ROUTE_DEVICE_ALREADY_ENABLED;
+    apic_id = apic_get_bsp_id();
+    if (apic_id > 0xFFU)
+        return NVX_IRQ_ROUTE_DESTINATION_UNSUPPORTED;
     if (msix->table_bar_index >= 6U || msix->vector_count == 0U)
         return NVX_IRQ_ROUTE_CAPABILITY_ERROR;
     bar = &route->bars[msix->table_bar_index];
@@ -118,7 +122,7 @@ static nvx_irq_route_status_t nvx_irq_enable_msix(nvx_irq_route_t *route)
     }
     route->table_mapping_size = msix->table_bytes;
     table = (volatile uint32_t *)route->table_mapping;
-    address = nvx_irq_msi_address(apic_get_bsp_id());
+    address = nvx_irq_msi_address(apic_id);
 
     /* Mask the chosen entry before changing its message fields. */
     table[3] = 1U;
@@ -158,7 +162,9 @@ static nvx_irq_route_status_t nvx_irq_enable_msi(nvx_irq_route_t *route)
 
     if ((control & 1U) != 0U)
         return NVX_IRQ_ROUTE_DEVICE_ALREADY_ENABLED;
-    if (apic_id > 0xFFU || msi->capability_offset > 0xF0U)
+    if (apic_id > 0xFFU)
+        return NVX_IRQ_ROUTE_DESTINATION_UNSUPPORTED;
+    if (msi->capability_offset > 0xF0U)
         return NVX_IRQ_ROUTE_CAPABILITY_ERROR;
     address = nvx_irq_msi_address(apic_id);
 

@@ -165,6 +165,14 @@ check("explorer_pid == -2" in demand_selftest and
       "VANTAOS_EXPLORER_E2E_SKIPPED_NO_TEST_IMAGE" in demand_selftest,
       "storage-less boot fixtures must skip the optional Explorer image, not report a failure")
 
+# Missing paths and failures opening an already-resolved file are distinct.
+exec_spawn = body(read("kernel/proc/process_exec.c"),
+                  "int process_spawn_user_elf_file(")
+check(re.search(r"int node_id = vfs_lookup\\(path\\);\\s*if \\(node_id < 0\\)\\s*return -2;", exec_spawn) is not None,
+      "a missing executable path must retain the not-found result")
+check(re.search(r"int handle = vfs_open\\(path, VFS_OPEN_READ\\);\\s*if \\(handle < 0\\)\\s*return -5;", exec_spawn) is not None,
+      "an open failure after lookup must not masquerade as a missing executable")
+
 exec_source = read("kernel/proc/process_exec.c")
 exec_body = body(exec_source, "int process_spawn_user_elf_file(")
 check("if (node_id < 0)\n        return -2;" in exec_body and

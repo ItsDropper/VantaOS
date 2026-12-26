@@ -165,6 +165,13 @@ check("explorer_pid == -2" in demand_selftest and
       "VANTAOS_EXPLORER_E2E_SKIPPED_NO_TEST_IMAGE" in demand_selftest,
       "storage-less boot fixtures must skip the optional Explorer image, not report a failure")
 
+exec_source = read("kernel/proc/process_exec.c")
+exec_body = body(exec_source, "int process_spawn_user_elf_file(")
+check("if (node_id < 0)\n        return -2;" in exec_body and
+      "if (handle < 0)\n        return -5;" in exec_body and
+      exec_body.count("return -2;") == 1,
+      "only a failed VFS lookup may be reported as a missing executable")
+
 cache_view = body(cache, "static uint8_t cache_view_byte(")
 check("destination_offset" in cache_view and "copy_bytes" in cache_view and
       "return 0U" in cache_view and "region->file_prefix" in cache,

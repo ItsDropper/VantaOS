@@ -295,11 +295,29 @@ int main(int argc, char** argv)
         (void)vanta_write(marker, sizeof(marker) - 1U);
         goto gui_event_test_fail;
     }
-    if (vanta_gui_poll_event((uint32_t)window, &event) != 0L)
+    /*
+     * Other desktop processes may legitimately focus a different window while
+     * this test is running. That can enqueue FOCUS_LOST (or a later focus
+     * transition) after the initial FOCUS_GAINED event. Drain the bounded
+     * per-window queue instead of assuming the desktop is otherwise idle.
+     */
+    int queue_drained = 0;
+    for (unsigned int attempt = 0U; attempt <= 32U; ++attempt)
     {
-        static const char marker[] = "VANTAOS_GUI_EVENT_QUEUE_NOT_EMPTY\\n";
-        (void)vanta_write(marker, sizeof(marker) - 1U);
+        long poll_result = vanta_gui_poll_event((uint32_t)window, &event);
+        if (poll_result == 0L)
+        {
+            queue_drained = 1;
+            break;
+        }
+        if (poll_result != 1L)
+            goto gui_event_test_fail;
+    }
+    if (!queue_drained)
         goto gui_event_test_fail;
+    {
+        static const char marker[] = "VANTAOS_GUI_EVENT_QUEUE_DRAIN_OK\\n";
+        (void)vanta_write(marker, sizeof(marker) - 1U);
     }
     if (vanta_gui_wait_event_timeout(
             (uint32_t)window,

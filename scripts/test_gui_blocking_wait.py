@@ -94,6 +94,9 @@ def main() -> int:
             "vanta_gui_wait_event_timeout((uint32_t)window, &event, 30U) != 0L" in
             ring3_test,
             "ring-3 test must verify event copyout and an actual timed sleep")
+    require("for (unsigned int attempt = 0U; attempt <= 32U; ++attempt)" in
+            ring3_test and "VANTAOS_GUI_EVENT_QUEUE_DRAIN_OK" in ring3_test,
+            "ring-3 GUI test must drain bounded concurrent focus events before asserting timeout")
 
     require("keyboard_input_generation" in keyboard and
             "keyboard_input_generation()" in desktop and

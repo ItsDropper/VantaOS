@@ -310,7 +310,7 @@ static uint32_t vmt_page_cache_probe_references(void)
     const uintptr_t page = (uintptr_t)VMT_DATA &
                           ~(uintptr_t)(VMT_PAGE - 1U);
     region.start = page;
-    region.end = page + 16U * VMT_PAGE;
+    region.end = page + VMT_PAGE;
     region.type = VM_REGION_ELF;
     region.prot = VM_PROT_READ;
     region.backing = VM_BACKING_FILE;

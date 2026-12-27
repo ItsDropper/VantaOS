@@ -52,6 +52,16 @@ int main(void)
 
     assert(nvme_completion_find_slot(NULL, 8U, 1U) == -1);
     assert(nvme_completion_find_slot(slots, 0U, 1U) == -1);
+    /* Submission batches must leave one SQ entry unused at every depth. */
+    assert(nvme_submission_batch_limit(0U, 8U) == 0U);
+    assert(nvme_submission_batch_limit(1U, 8U) == 0U);
+    assert(nvme_submission_batch_limit(2U, 8U) == 1U);
+    assert(nvme_submission_batch_limit(3U, 8U) == 2U);
+    assert(nvme_submission_batch_limit(8U, 8U) == 7U);
+    assert(nvme_submission_batch_limit(9U, 8U) == 8U);
+    assert(nvme_submission_batch_limit(64U, 8U) == 8U);
+    assert(nvme_submission_batch_limit(64U, 0U) == 0U);
+
     /* Phase is carried in bit zero and only matches the expected ring epoch. */
     assert(nvme_completion_phase_ready(0x0001U, 1U));
     assert(!nvme_completion_phase_ready(0x0001U, 0U));

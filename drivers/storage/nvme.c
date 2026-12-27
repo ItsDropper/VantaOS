@@ -706,6 +706,12 @@ static block_status_t namespace_transfer(nvme_namespace_t* ns, uint64_t lba,
     block_status_t status = BLOCK_STATUS_OK;
     uint32_t transferred = 0U;
     uint8_t* user_buffer = (uint8_t*)buffer;
+    const size_t batch_limit =
+        nvme_submission_batch_limit(c->queue_depth, NVME_IO_SLOTS);
+    if (!batch_limit) {
+        spinlock_unlock_irqrestore(&c->io_lock, flags);
+        return BLOCK_STATUS_IO_ERROR;
+    }
     const uint32_t sectors_per_page = NVME_PAGE_SIZE / ns->sector_size;
     uint32_t fallback_sectors_per_command = c->max_transfer_pages * sectors_per_page;
     if (!fallback_sectors_per_command) {
@@ -715,8 +721,7 @@ static block_status_t namespace_transfer(nvme_namespace_t* ns, uint64_t lba,
 
     while (transferred < count && !c->failed) {
         uint32_t pending = 0U;
-        for (uint32_t i = 0; i < NVME_IO_SLOTS &&
-             i < (uint32_t)(c->queue_depth - 1U) && transferred < count; ++i) {
+        for (size_t i = 0U; i < batch_limit && transferred < count; ++i) {
             uint32_t sectors = count - transferred;
             uintptr_t slot_start = (uintptr_t)user_buffer +
                                    (size_t)transferred * ns->sector_size;

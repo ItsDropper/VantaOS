@@ -46,6 +46,19 @@ static inline ptrdiff_t nvme_completion_find_slot(
     return found;
 }
 
+/*
+ * Keep one submission-queue entry empty to distinguish full from empty.
+ * The driver may have fewer software slots than the hardware ring allows.
+ */
+static inline size_t nvme_submission_batch_limit(uint16_t queue_depth,
+                                                 size_t slot_count)
+{
+    if (queue_depth < 2U || slot_count == 0U)
+        return 0U;
+    size_t ring_capacity = (size_t)queue_depth - 1U;
+    return slot_count < ring_capacity ? slot_count : ring_capacity;
+}
+
 /* Validate a queue cursor before using it as an array index. */
 static inline int nvme_completion_cursor_valid(uint16_t head, uint8_t phase,
                                                uint16_t depth)

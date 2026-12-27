@@ -33,6 +33,7 @@ static unsigned unmap_calls;
 static uint8_t callback_vector;
 static void *callback_context;
 static int apic_enabled = 1;
+static uint32_t bsp_apic_id;
 static void dummy_stub(void) {}
 void (*device_irq_stub_table[DEVICE_IRQ_VECTOR_COUNT])(void);
 
@@ -76,7 +77,7 @@ void idt_set_gate(int n, uint64_t b, uint16_t s, uint8_t f)
 }
 int apic_is_enabled(void) { return apic_enabled; }
 void apic_send_eoi(void) { ++eoi_count; }
-uint32_t apic_get_bsp_id(void) { return 0U; }
+uint32_t apic_get_bsp_id(void) { return bsp_apic_id; }
 static uint32_t msix_table[8U * 4U];
 void *mmio_map_region(uint64_t address, size_t length)
 {
@@ -159,6 +160,14 @@ int main(void)
            NVX_IRQ_ROUTE_DEVICE_ALREADY_ENABLED);
     config_space[0x60U / 4U] &= ~(1U << 31U);
 
+    /* The legacy MSI message address carries only an 8-bit APIC ID. */
+    bsp_apic_id = 0x100U;
+    assert(nvx_irq_route_enable(&route) ==
+           NVX_IRQ_ROUTE_DESTINATION_UNSUPPORTED);
+    assert(map_calls == 0U && route.table_mapping == 0 && !route.enabled);
+    assert((config_space[0x62U / 4U] & 0xC0000000U) == 0U);
+    bsp_apic_id = 255U; /* The largest representable destination is valid. */
+
     map_fail = 1;
     assert(nvx_irq_route_enable(&route) == NVX_IRQ_ROUTE_MAPPING_FAILED);
     assert(!route.enabled && route.table_mapping == 0);
@@ -166,7 +175,7 @@ int main(void)
     map_fail = 0;
 
     assert(nvx_irq_route_enable(&route) == NVX_IRQ_ROUTE_OK);
-    assert(route.enabled && msix_table[0] == 0xFEE00000U);
+    assert(route.enabled && msix_table[0] == 0xFEEFF000U);
     assert(msix_table[1] == 0U && msix_table[2] == route.vector);
     assert(msix_table[3] == 0U);
     assert((config_space[0x62U / 4U] & 0xC0000000U) == 0x80000000U);
@@ -201,12 +210,19 @@ int main(void)
     assert(nvx_irq_route_prepare(&device, bars, handler, &context, &route) ==
            NVX_IRQ_ROUTE_OK);
     assert(route.mode == NVX_IRQ_ROUTE_MSI);
+    bsp_apic_id = 0x100U;
+    assert(nvx_irq_route_enable(&route) ==
+           NVX_IRQ_ROUTE_DESTINATION_UNSUPPORTED);
+    assert((config_space[0x52U / 4U] & (1U << 16U)) == 0U);
+    bsp_apic_id = 255U;
     assert(nvx_irq_route_enable(&route) == NVX_IRQ_ROUTE_OK);
+    assert(config_space[0x54U / 4U] == 0xFEEFF000U);
     assert((config_space[0x50U / 4U] & (1U << 16U)) != 0U);
     assert(nvx_irq_route_disable(&route) == NVX_IRQ_ROUTE_OK);
     assert((config_space[0x50U / 4U] & (1U << 16U)) == 0U);
     assert(nvx_irq_route_release(&route) == NVX_IRQ_ROUTE_OK);
 
+    bsp_apic_id = 0U;
     apic_enabled = 0;
     prepare_pci();
     assert(nvx_irq_route_prepare(&device, bars, handler, &context, &route) ==

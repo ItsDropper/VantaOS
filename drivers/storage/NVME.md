@@ -5,7 +5,7 @@ The NVMe driver discovers PCI NVMe controllers and registers supported namespace
 ## Implemented data path
 
 - PCI class 01h / subclass 08h / programming interface 02h discovery.
-- Admin and I/O queue depth is selected from CAP.MQES (capped at 64 entries), rather than rejecting controllers that support fewer than 64 entries; batches never exceed the available ring capacity.
+- Admin and I/O queue depth is selected from CAP.MQES (capped at 64 entries), rather than rejecting controllers that support fewer than 64 entries. I/O batches are capped at `min(NVME_IO_SLOTS, queue_depth - 1)`, preserving the NVMe submission-queue empty-slot invariant even on controllers exposing the minimum depth of two entries. The production path and host-tested `nvme_submission_batch_limit()` share this calculation; host coverage includes depths 0, 1, 2, 3, 8, 9 and 64 plus an empty software-slot pool.
 - BAR0 MMIO mapping sized from CAP.DSTRD, capability validation, controller ready handshakes, and Admin Submission/Completion Queues.
 - Identify Controller and active-namespace discovery; unsupported metadata formats and logical block sizes outside 512–4096 bytes are rejected.
 - Block-device read/write/flush, 64-bit LBA handling, range validation, and bounded polling.

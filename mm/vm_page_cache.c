@@ -313,3 +313,29 @@ void vm_page_cache_get_stats(vm_page_cache_stats_t* out)
     out->entries = cache_count;
     spinlock_unlock_irqrestore(&cache_lock, flags);
 }
+
+#ifdef VANTAOS_SELF_TEST
+uint32_t vm_page_cache_file_page_reference_count(
+    const vm_region_t* region, uintptr_t virtual_page)
+{
+    vm_page_cache_view_t view;
+    if (!cache_build_view(region, virtual_page, &view))
+        return 0U;
+
+    const uint64_t hash = cache_hash_view(&view);
+    uint32_t references = 0U;
+    uint64_t flags = spinlock_lock_irqsave(&cache_lock);
+    for (vm_page_cache_entry_t* entry = cache_head;
+         entry; entry = entry->next)
+    {
+        if (entry->hash == hash &&
+            cache_frame_matches_view(entry->frame, &view))
+        {
+            references = entry->references;
+            break;
+        }
+    }
+    spinlock_unlock_irqrestore(&cache_lock, flags);
+    return references;
+}
+#endif

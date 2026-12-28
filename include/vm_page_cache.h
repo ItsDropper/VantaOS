@@ -23,4 +23,9 @@ vm_page_cache_result_t vm_page_cache_acquire_file_page(
 int vm_page_cache_release(uintptr_t physical_frame);
 uint32_t vm_page_cache_reclaim(uint32_t max_pages);
 void vm_page_cache_get_stats(vm_page_cache_stats_t* out);
+#ifdef VANTAOS_SELF_TEST
+/* Test-only observation of references for one immutable file-backed page. */
+uint32_t vm_page_cache_file_page_reference_count(
+    const vm_region_t* region, uintptr_t virtual_page);
+#endif
 #endif

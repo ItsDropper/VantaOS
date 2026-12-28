@@ -634,35 +634,27 @@ static int complete_io_batch(nvme_controller_t* c, uint32_t pending)
             c->failed = 1U;
             return 0;
         }
-        nvme_completion_t completion;
         uint16_t status_phase = queue[c->io_head].status_phase;
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        if (!nvme_completion_phase_ready(status_phase, c->io_phase)) {
+        uint16_t command_id = queue[c->io_head].command_id;
+        ptrdiff_t slot_index = -1;
+        uint16_t command_status = 0U;
+        int consumed = nvme_completion_consume(
+            status_phase, command_id, slot_states, NVME_IO_SLOTS,
+            &c->io_head, &c->io_phase, c->queue_depth,
+            &slot_index, &command_status);
+        if (consumed == NVME_COMPLETION_DRAIN_EMPTY) {
             __asm__ volatile ("pause");
             continue;
         }
-        completion.result = queue[c->io_head].result;
-        completion.reserved = queue[c->io_head].reserved;
-        completion.submission_head = queue[c->io_head].submission_head;
-        completion.submission_id = queue[c->io_head].submission_id;
-        completion.command_id = queue[c->io_head].command_id;
-        completion.status_phase = status_phase;
-        ptrdiff_t slot_index = nvme_completion_find_slot(
-            slot_states, NVME_IO_SLOTS, completion.command_id);
-        if (slot_index < 0) {
+        if (consumed != NVME_COMPLETION_DRAIN_CONSUMED) {
             c->failed = 1U;
             return 0;
         }
         nvme_io_slot_t* found = &c->io_slots[(size_t)slot_index];
         found->completed = 1U;
-        slot_states[(size_t)slot_index].completed = 1U;
-        found->success = ((completion.status_phase >> 1U) == 0U);
+        found->success = command_status == 0U;
         ++completed;
-        if (!nvme_completion_advance(&c->io_head, &c->io_phase,
-                                    c->queue_depth)) {
-            c->failed = 1U;
-            return 0;
-        }
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         *c->io_completion_doorbell = c->io_head;
     }
@@ -706,6 +698,12 @@ static block_status_t namespace_transfer(nvme_namespace_t* ns, uint64_t lba,
     block_status_t status = BLOCK_STATUS_OK;
     uint32_t transferred = 0U;
     uint8_t* user_buffer = (uint8_t*)buffer;
+    const size_t batch_limit =
+        nvme_submission_batch_limit(c->queue_depth, NVME_IO_SLOTS);
+    if (!batch_limit) {
+        spinlock_unlock_irqrestore(&c->io_lock, flags);
+        return BLOCK_STATUS_IO_ERROR;
+    }
     const uint32_t sectors_per_page = NVME_PAGE_SIZE / ns->sector_size;
     uint32_t fallback_sectors_per_command = c->max_transfer_pages * sectors_per_page;
     if (!fallback_sectors_per_command) {
@@ -715,8 +713,7 @@ static block_status_t namespace_transfer(nvme_namespace_t* ns, uint64_t lba,
 
     while (transferred < count && !c->failed) {
         uint32_t pending = 0U;
-        for (uint32_t i = 0; i < NVME_IO_SLOTS &&
-             i < (uint32_t)(c->queue_depth - 1U) && transferred < count; ++i) {
+        for (size_t i = 0U; i < batch_limit && transferred < count; ++i) {
             uint32_t sectors = count - transferred;
             uintptr_t slot_start = (uintptr_t)user_buffer +
                                    (size_t)transferred * ns->sector_size;

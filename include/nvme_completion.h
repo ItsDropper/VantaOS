@@ -46,6 +46,19 @@ static inline ptrdiff_t nvme_completion_find_slot(
     return found;
 }
 
+/*
+ * Keep one submission-queue entry empty to distinguish full from empty.
+ * The driver may have fewer software slots than the hardware ring allows.
+ */
+static inline size_t nvme_submission_batch_limit(uint16_t queue_depth,
+                                                 size_t slot_count)
+{
+    if (queue_depth < 2U || slot_count == 0U)
+        return 0U;
+    size_t ring_capacity = (size_t)queue_depth - 1U;
+    return slot_count < ring_capacity ? slot_count : ring_capacity;
+}
+
 /* Validate a queue cursor before using it as an array index. */
 static inline int nvme_completion_cursor_valid(uint16_t head, uint8_t phase,
                                                uint16_t depth)
@@ -72,6 +85,52 @@ static inline int nvme_completion_advance(uint16_t *head, uint8_t *phase,
         *phase ^= 1U;
     }
     return 1;
+}
+
+enum {
+    NVME_COMPLETION_DRAIN_INVALID = -1,
+    NVME_COMPLETION_DRAIN_EMPTY = 0,
+    NVME_COMPLETION_DRAIN_CONSUMED = 1
+};
+
+/*
+ * Consume one CQE under the caller's queue lock. A phase mismatch is an
+ * ordinary empty observation. A matching phase with an unknown, duplicate,
+ * or ambiguous command ID is queue corruption and must fail closed.
+ *
+ * The slot state and CQ cursor are changed only after both the command ID and
+ * the next cursor have been validated. Interrupt and polling front-ends can
+ * share this bounded state transition without duplicating ID/phase rules.
+ */
+static inline int nvme_completion_consume(
+    uint16_t status_phase, uint16_t command_id,
+    nvme_completion_slot_state_t *slots, size_t slot_count,
+    uint16_t *head, uint8_t *phase, uint16_t depth,
+    ptrdiff_t *slot_index_out, uint16_t *status_out)
+{
+    if (!slots || !head || !phase || !slot_index_out || !status_out ||
+        !nvme_completion_cursor_valid(*head, *phase, depth))
+        return NVME_COMPLETION_DRAIN_INVALID;
+
+    if (!nvme_completion_phase_ready(status_phase, *phase))
+        return NVME_COMPLETION_DRAIN_EMPTY;
+
+    ptrdiff_t slot_index =
+        nvme_completion_find_slot(slots, slot_count, command_id);
+    if (slot_index < 0)
+        return NVME_COMPLETION_DRAIN_INVALID;
+
+    uint16_t next_head = *head;
+    uint8_t next_phase = *phase;
+    if (!nvme_completion_advance(&next_head, &next_phase, depth))
+        return NVME_COMPLETION_DRAIN_INVALID;
+
+    slots[(size_t)slot_index].completed = 1U;
+    *head = next_head;
+    *phase = next_phase;
+    *slot_index_out = slot_index;
+    *status_out = (uint16_t)(status_phase >> 1U);
+    return NVME_COMPLETION_DRAIN_CONSUMED;
 }
 
 #endif

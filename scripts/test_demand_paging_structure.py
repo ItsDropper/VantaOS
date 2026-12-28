@@ -152,6 +152,26 @@ check("for (size_t i = 0U; i < PAGE_SIZE / sizeof(uint64_t); i++)" in fault and
 check("cache_zero_page(candidate)" in cache and
       cache.find("cache_zero_page(candidate)") < cache.find("vm_region_copy_file_page"),
       "shared file-cache candidates must be zeroed before source bytes are copied")
+
+page_cache_header = read("include/vm_page_cache.h")
+demand_selftest = read("os/selftest/demand_paging_selftest.c")
+check("vm_page_cache_file_page_reference_count" in page_cache_header and
+      "vm_page_cache_file_page_reference_count" in cache,
+      "self-test must inspect references for its own file-backed page")
+check("after.active_mappings != before.active_mappings" not in demand_selftest and
+      "vmt_page_cache_probe_references" in demand_selftest,
+      "page-cache self-test must not compare a global counter while other processes run")
+check("explorer_pid == -2" in demand_selftest and
+      "VANTAOS_EXPLORER_E2E_SKIPPED_NO_TEST_IMAGE" in demand_selftest,
+      "storage-less boot fixtures must skip the optional Explorer image, not report a failure")
+
+exec_source = read("kernel/proc/process_exec.c")
+exec_body = body(exec_source, "int process_spawn_user_elf_file(")
+check("if (node_id < 0)\n        return -2;" in exec_body and
+      "if (handle < 0)\n        return -5;" in exec_body and
+      exec_body.count("return -2;") == 1,
+      "only a failed VFS lookup may be reported as a missing executable")
+
 cache_view = body(cache, "static uint8_t cache_view_byte(")
 check("destination_offset" in cache_view and "copy_bytes" in cache_view and
       "return 0U" in cache_view and "region->file_prefix" in cache,

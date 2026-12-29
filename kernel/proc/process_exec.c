@@ -38,7 +38,7 @@ int process_spawn_user_elf_file(const char* path, uint32_t parent_pid,
     const size_t image_size = (size_t)node->size;
     int handle = vfs_open(path, VFS_OPEN_READ);
     if (handle < 0)
-        return -2;
+        return -5;
 
     char* image = (char*)kmalloc(image_size);
     if (!image)

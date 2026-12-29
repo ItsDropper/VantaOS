@@ -13,6 +13,7 @@
 
 #define TEST_DISPATCH_CLOSING 0x80000000U
 #define TEST_DISPATCH_COUNT   0x7FFFFFFFU
+#define BLOCKING_DISPATCHERS  4U
 
 static unsigned gate_count;
 static unsigned eoi_count;
@@ -50,7 +51,7 @@ static void blocking_handler(uint8_t vector, void *context)
 {
     (void)vector;
     (void)context;
-    __atomic_store_n(&blocking_handler_entered, 1U, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&blocking_handler_entered, 1U, __ATOMIC_RELEASE);
     while (__atomic_load_n(&allow_blocking_handler_exit, __ATOMIC_ACQUIRE) == 0U)
         __asm__ volatile ("pause" ::: "memory");
 }
@@ -116,22 +117,27 @@ int main(void)
     assert(callback_count == 1U && eoi_count == 2U);
 
     /*
-     * Hold a callback open while another thread releases the vector. The
-     * closing bit must become visible with one admitted callback, and release
-     * must not return until that callback has left.
+     * Admit several callbacks concurrently, then close the vector while all
+     * callbacks are still executing. Release must wait for every admitted
+     * callback, not merely the first one, and must reject later deliveries.
      */
     assert(device_irq_vector_claim(&test_vector));
     assert(test_vector == vectors[0]);
     assert(device_irq_vector_register(test_vector, blocking_handler, 0));
-    pthread_t dispatcher;
+    pthread_t dispatchers[BLOCKING_DISPATCHERS];
     pthread_t releaser;
-    assert(pthread_create(&dispatcher, 0, dispatch_thread,
-                          (void *)(uintptr_t)test_vector) == 0);
+    for (size_t i = 0U; i < BLOCKING_DISPATCHERS; ++i) {
+        assert(pthread_create(&dispatchers[i], 0, dispatch_thread,
+                              (void *)(uintptr_t)test_vector) == 0);
+    }
+
     uint32_t spins = 0U;
-    while (__atomic_load_n(&blocking_handler_entered, __ATOMIC_ACQUIRE) == 0U &&
+    while (__atomic_load_n(&blocking_handler_entered, __ATOMIC_ACQUIRE) !=
+               BLOCKING_DISPATCHERS &&
            spins++ < 100000000U)
         __asm__ volatile ("pause" ::: "memory");
-    assert(__atomic_load_n(&blocking_handler_entered, __ATOMIC_ACQUIRE) != 0U);
+    assert(__atomic_load_n(&blocking_handler_entered, __ATOMIC_ACQUIRE) ==
+           BLOCKING_DISPATCHERS);
 
     assert(pthread_create(&releaser, 0, release_thread,
                           (void *)(uintptr_t)test_vector) == 0);
@@ -143,21 +149,26 @@ int main(void)
         __asm__ volatile ("pause" ::: "memory");
     }
     assert((state & TEST_DISPATCH_CLOSING) != 0U);
-    assert((state & TEST_DISPATCH_COUNT) == 1U);
+    assert((state & TEST_DISPATCH_COUNT) == BLOCKING_DISPATCHERS);
     assert(__atomic_load_n(&release_done, __ATOMIC_ACQUIRE) == 0U);
 
-    /* A delivery arriving after closure must not enter the retiring handler. */
+    /* A delivery after closure must not enter the retiring handler. */
     device_irq_dispatch(test_vector);
     assert(callback_count == 1U && eoi_count == 3U);
+    assert(__atomic_load_n(&blocking_handler_entered, __ATOMIC_ACQUIRE) ==
+           BLOCKING_DISPATCHERS);
 
     __atomic_store_n(&allow_blocking_handler_exit, 1U, __ATOMIC_RELEASE);
-    assert(pthread_join(dispatcher, 0) == 0);
+    for (size_t i = 0U; i < BLOCKING_DISPATCHERS; ++i)
+        assert(pthread_join(dispatchers[i], 0) == 0);
     assert(pthread_join(releaser, 0) == 0);
     assert(__atomic_load_n(&release_done, __ATOMIC_ACQUIRE) == 1U);
     assert(device_irq_test_dispatch_state(test_vector) == 0U);
+    assert(eoi_count == 3U + BLOCKING_DISPATCHERS);
 
     device_irq_dispatch(test_vector);
-    assert(callback_count == 1U && eoi_count == 5U);
+    assert(callback_count == 1U &&
+           eoi_count == 4U + BLOCKING_DISPATCHERS);
 
     for (size_t i = 1; i < claimed; ++i)
         assert(device_irq_vector_release(vectors[i]));

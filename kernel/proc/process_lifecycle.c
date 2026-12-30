@@ -390,6 +390,9 @@ void process_wait_queue_init(process_wait_queue_t* queue)
     for (uint32_t i = 0U;
          i < (PROCESS_MAX + 31U) / 32U; i++)
         __atomic_store_n(&queue->waiters[i], 0U, __ATOMIC_RELAXED);
+    __atomic_store_n(&queue->deferred_next, (process_wait_queue_t*)0,
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&queue->deferred_pending, 0U, __ATOMIC_RELAXED);
 }
 
 uint64_t process_wait_queue_lock(process_wait_queue_t* queue)

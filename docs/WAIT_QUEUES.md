@@ -55,7 +55,12 @@ Use `process_wait_queue_wake_one()` when one waiter is sufficient. Use `process_
 
 ## Contract and limitations
 
-- Wait queues are for process context, not interrupt handlers that cannot safely take a contended spinlock.
+- Ordinary wait-queue wake, semaphore, mutex, and event operations are process-context operations. They may take contended locks and perform scheduler/IPI work; do not call them from a device ISR.
+- A device ISR may call `process_wait_queue_wake_one_deferred()` after publishing its atomic wait predicate with release ordering. This API performs only a bounded atomic coalescing/push operation: it does not take a lock, scan CPU load, or send an IPI.
+- A return value of one means the queue was enqueued or an already-pending request was coalesced. It does **not** mean a process has already been made runnable.
+- CPU 0's scheduler-tick path drains at most 16 deferred queues per tick. The consumer then uses the ordinary queue-lock/process-table path to wake one waiter and perform CPU selection/IPI delivery.
+- The wait-queue lock still serializes predicate checking with waiter registration. If the consumer reaches the queue before a waiter registers, that waiter must observe the already-published predicate while holding the same queue lock and must not sleep. If registration wins the race, the deferred consumer observes the registered waiter and wakes it.
+- A queue submitted for deferred wake must remain allocated and initialized until the deferred consumer has drained it. Do not destroy or reinitialize a queue with `deferred_pending` set.
 - `process_wait_queue_sleep_locked()` consumes the queue lock and its saved interrupt flags on every return path. Do not unlock the queue again afterward.
 - The saved flags must indicate that maskable interrupts were enabled when the queue was locked; otherwise sleeping is rejected.
 - The current process must be a normal running process, not the per-CPU idle task.

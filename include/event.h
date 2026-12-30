@@ -29,8 +29,8 @@ typedef struct
 } kernel_event_t;
 
 #define KERNEL_EVENT_INITIALIZER(manual, initial) \
-    { { SPINLOCK_INITIALIZER, { 0U } }, ((initial) ? 1U : 0U), \
-      ((manual) ? 1U : 0U) }
+    { { SPINLOCK_INITIALIZER, { 0U }, NULL, 0U }, \
+      ((initial) ? 1U : 0U), ((manual) ? 1U : 0U) }
 
 static inline void kernel_event_init(kernel_event_t* event,
                                      int manual_reset,

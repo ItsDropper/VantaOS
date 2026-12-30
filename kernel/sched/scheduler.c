@@ -228,12 +228,6 @@ uint64_t scheduler_reschedule(uint64_t current_stack)
         !process_is_initialized())
         return current_stack;
 
-    /*
-     * Device ISRs publish wake requests without taking wait-queue locks or
-     * sending IPIs. CPU 0 drains a bounded batch in the scheduler tick.
-     */
-    process_wait_queue_drain_deferred();
-
     uint32_t current_pid = process_current_pid();
     if (current_pid == 0 || current_pid >= PROCESS_MAX)
         return current_stack;
@@ -248,6 +242,12 @@ uint64_t scheduler_tick(uint64_t current_stack)
     if (__atomic_load_n(&initialized, __ATOMIC_ACQUIRE) == 0 ||
         !process_is_initialized())
         return current_stack;
+
+    /*
+     * Device ISRs publish wake requests without taking wait-queue locks or
+     * sending IPIs. CPU 0 drains a bounded batch in the scheduler tick.
+     */
+    process_wait_queue_drain_deferred();
 
     uint32_t current_pid = process_current_pid();
     if (current_pid == 0 || current_pid >= PROCESS_MAX)

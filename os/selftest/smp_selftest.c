@@ -514,11 +514,15 @@ static int smp_deferred_wake_probe_wait(void)
     uint32_t observed_cpu = __atomic_load_n(
         &smp_deferred_wake_observed_cpu, __ATOMIC_ACQUIRE);
 
-    /* The one-shot IPI is quiescent once the callback has reported completion. */
-    if (irq_seen != 0U)
-        (void)device_irq_vector_release(smp_deferred_wake_vector);
+    /*
+     * The one-shot IPI is quiescent once the callback has reported completion;
+     * release also waits for the admitted dispatcher to leave its callback.
+     */
+    int release_ok = irq_seen != 0U &&
+                     device_irq_vector_release(smp_deferred_wake_vector);
 
-    int ok = irq_seen != 0U && publish_failed == 0U && done != 0U &&
+    int ok = irq_seen != 0U && release_ok && publish_failed == 0U &&
+             done != 0U &&
              worker_failed == 0U &&
              observed_cpu == smp_deferred_wake_target_cpu;
     if (!ok)

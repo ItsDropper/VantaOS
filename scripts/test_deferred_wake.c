@@ -178,7 +178,7 @@ int main(void)
     __atomic_store_n(&current_cpu, 1U, __ATOMIC_RELEASE);
     assert(process_wait_queue_wake_one_deferred(&queue));
     process_wait_queue_drain_deferred();
-    assert(queue.deferred_pending == 1U);
+    assert(queue.deferred_pending == 2U);
     assert(wake_calls == 0U);
     __atomic_store_n(&current_cpu, 0U, __ATOMIC_RELEASE);
     process_wait_queue_drain_deferred();
@@ -196,7 +196,7 @@ int main(void)
     uint32_t before = wake_calls;
     for (uint32_t i = 0U; i < 128U; i++)
         assert(process_wait_queue_wake_one_deferred(&queue));
-    assert(queue.deferred_pending == 1U);
+    assert(queue.deferred_pending == 2U);
     process_wait_queue_drain_deferred();
     assert(wake_calls - before == 1U);
     assert(queue.deferred_pending == 0U);

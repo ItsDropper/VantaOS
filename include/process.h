@@ -99,7 +99,7 @@ typedef struct process_wait_queue
     spinlock_t lock;
     /* One bit per PID; stale bits are validated against process.wait_queue. */
     uint32_t waiters[(PROCESS_MAX + 31U) / 32U];
-    /* Intrusive MPSC deferred-wake node; pending prevents duplicate insertion. */
+    /* MPSC deferred-wake node: pending is 0 idle, 1 reserved, or 2 linked. */
     struct process_wait_queue *deferred_next;
     volatile uint32_t deferred_pending;
 } process_wait_queue_t;

@@ -56,8 +56,8 @@ Use `process_wait_queue_wake_one()` when one waiter is sufficient. Use `process_
 ## Contract and limitations
 
 - Ordinary wait-queue wake, semaphore, mutex, and event operations are process-context operations. They may take contended locks and perform scheduler/IPI work; do not call them from a device ISR.
-- A device ISR may call `process_wait_queue_wake_one_deferred()` after publishing its atomic wait predicate with release ordering. This API performs only a bounded atomic coalescing/push operation: it does not take a lock, scan CPU load, or send an IPI.
-- A return value of one means the queue was enqueued or an already-pending request was coalesced. It does **not** mean a process has already been made runnable.
+- A device ISR may call `process_wait_queue_wake_one_deferred()` after publishing its atomic wait predicate with release ordering. This API performs at most eight compare/exchange attempts plus a fixed number of atomic operations; it does not take a lock, scan CPU load, or send an IPI.
+- A return value of one means the queue was linked or an already-linked request was coalesced. It does **not** mean a process has already been made runnable. Zero means no request was accepted (for example, another producer is still reserving the queue or bounded push contention was exhausted); the caller must retain a retry or polling fallback and must not drop the completion.
 - CPU 0's scheduler-tick path drains at most 16 deferred queues per tick. The consumer then uses the ordinary queue-lock/process-table path to wake one waiter and perform CPU selection/IPI delivery.
 - The wait-queue lock still serializes predicate checking with waiter registration. If the consumer reaches the queue before a waiter registers, that waiter must observe the already-published predicate while holding the same queue lock and must not sleep. If registration wins the race, the deferred consumer observes the registered waiter and wakes it.
 - A queue submitted for deferred wake must remain allocated and initialized until the deferred consumer has drained it. Do not destroy or reinitialize a queue with `deferred_pending` set.

@@ -106,8 +106,9 @@ static void *stress_producer(void *opaque)
     for (uint32_t i = 0U; i < PRODUCER_ITERATIONS; i++)
     {
         uint32_t index = (i * 7U + context->producer_id) % QUEUE_COUNT;
-        assert(process_wait_queue_wake_one_deferred(
-            &context->queues[index]));
+        while (!process_wait_queue_wake_one_deferred(
+                   &context->queues[index]))
+            sched_yield();
     }
     __atomic_add_fetch(context->done, 1U, __ATOMIC_RELEASE);
     return NULL;
@@ -184,6 +185,13 @@ int main(void)
     assert(queue.deferred_pending == 0U);
     assert(wake_calls == 1U);
 
+    /* A producer must not coalesce a reservation that is not linked yet. */
+    process_wait_queue_t reserved_queue;
+    queue_init(&reserved_queue);
+    reserved_queue.deferred_pending = 1U;
+    assert(!process_wait_queue_wake_one_deferred(&reserved_queue));
+    reserved_queue.deferred_pending = 0U;
+
     /* Repeated completions coalesce into one pending queue entry. */
     uint32_t before = wake_calls;
     for (uint32_t i = 0U; i < 128U; i++)
@@ -250,6 +258,7 @@ int main(void)
 
     test_bounded_batch();
     pthread_mutex_destroy(&queue.lock);
+    pthread_mutex_destroy(&reserved_queue.lock);
     pthread_mutex_destroy(&race_queue.lock);
     pthread_mutex_destroy(&early_queue.lock);
     puts("VANTAOS_DEFERRED_WAKE_OK");

@@ -1682,6 +1682,11 @@ jobs:
               cat "$log"
               exit 1
             fi
+            if [ "$cpus" -gt 1 ] && ! grep -q "VANTAOS_SMP_DEFERRED_IRQ_WAKE_OK" "$log"; then
+              echo "IRQ-deferred wait-queue wake did not pass at ${memory} MiB."
+              cat "$log"
+              exit 1
+            fi
             if [ "$cpus" -gt 1 ] && ! grep -q "VANTAOS_SMP_MIGRATION_OK" "$log"; then
               echo "Cross-CPU process migration did not pass at ${memory} MiB."
               cat "$log"

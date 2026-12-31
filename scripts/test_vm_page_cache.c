@@ -6,6 +6,7 @@
  * host allocators for PMM/heap but keeps the production cache and ticket lock.
  */
 
+#define VANTAOS_SELF_TEST 1
 #define _XOPEN_SOURCE 700
 #include <assert.h>
 #include <pthread.h>
@@ -107,6 +108,7 @@ static void test_dedup_release_and_reclaim(void)
     assert(vm_page_cache_acquire_file_page(&b, b.start, &frame_b) ==
            VM_PAGE_CACHE_SHARED);
     assert(frame_a == frame_b);
+    assert(vm_page_cache_file_page_reference_count(&a, a.start) == 2U);
 
     vm_page_cache_stats_t stats;
     vm_page_cache_get_stats(&stats);
@@ -116,13 +118,16 @@ static void test_dedup_release_and_reclaim(void)
     assert(stats.hits == 1U);
 
     assert(vm_page_cache_release(frame_a) == 1);
+    assert(vm_page_cache_file_page_reference_count(&a, a.start) == 1U);
     assert(vm_page_cache_release(frame_b) == 1);
+    assert(vm_page_cache_file_page_reference_count(&a, a.start) == 0U);
     assert(vm_page_cache_release(frame_a) == 0);
     vm_page_cache_get_stats(&stats);
     assert(stats.active_mappings == 0U);
     assert(vm_page_cache_reclaim(VM_PAGE_CACHE_MAX_ENTRIES) == 1U);
     vm_page_cache_get_stats(&stats);
     assert(stats.entries == 0U && stats.active_mappings == 0U);
+    assert(vm_page_cache_file_page_reference_count(&a, a.start) == 0U);
     assert(stats.evictions == 1U);
 }
 
@@ -243,8 +248,12 @@ static void test_concurrent_first_faults(void)
     vm_page_cache_get_stats(&stats);
     assert(stats.entries == 1U);
     assert(stats.active_mappings == THREADS);
+    assert(vm_page_cache_file_page_reference_count(&region, region.start) ==
+           THREADS);
     for (unsigned i = 0; i < THREADS; i++)
         assert(vm_page_cache_release(shared_frame) == 1);
+    assert(vm_page_cache_file_page_reference_count(&region, region.start) ==
+           0U);
     assert(vm_page_cache_release(shared_frame) == 0);
     vm_page_cache_get_stats(&stats);
     assert(stats.active_mappings == 0U);

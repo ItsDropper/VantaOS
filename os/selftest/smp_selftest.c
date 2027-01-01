@@ -518,8 +518,13 @@ static int smp_deferred_wake_probe_wait(void)
      * The one-shot IPI is quiescent once the callback has reported completion;
      * release also waits for the admitted dispatcher to leave its callback.
      */
-    int release_ok = irq_seen != 0U &&
-                     device_irq_vector_release(smp_deferred_wake_vector);
+    /*
+     * Release is itself the quiescence barrier. Run it even when the callback
+     * was not observed: it closes admission and waits for any admitted
+     * dispatcher before the vector can be reused. Skipping release on timeout
+     * would leak the claimed vector and leave its handler registered.
+     */
+    int release_ok = device_irq_vector_release(smp_deferred_wake_vector);
 
     int ok = irq_seen != 0U && release_ok && publish_failed == 0U &&
              done != 0U &&

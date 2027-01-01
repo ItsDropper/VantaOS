@@ -41,7 +41,7 @@ The separate [anti-cheat and Windows game compatibility plan](ANTI_CHEAT_COMPATI
 - [x] Test selected process API guards and lifecycle transitions.
 - [x] Verify a returning kernel process is reaped.
 - [x] Exercise concurrent scheduler work, remote wakeups, and process migration in the multi-vCPU QEMU regression matrix.
-- [ ] Add interrupt-frame layout and stack-bound tests.
+- [x] Add host regressions for interrupt-frame layout and privilege-dependent saved-frame stack bounds; live stack-overflow detection and guard pages remain separate work.
 - [ ] Expand sustained scheduling and timer-preemption stress coverage.
 
 ### M3 — Memory safety and address spaces

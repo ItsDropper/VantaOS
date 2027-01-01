@@ -21,7 +21,8 @@ typedef struct
     uint32_t owner_pid;
 } kernel_mutex_t;
 
-#define KERNEL_MUTEX_INITIALIZER { { SPINLOCK_INITIALIZER, { 0U } }, 0U }
+#define KERNEL_MUTEX_INITIALIZER \
+    { { SPINLOCK_INITIALIZER, { 0U }, NULL, 0U }, 0U }
 
 static inline void kernel_mutex_init(kernel_mutex_t* mutex)
 {

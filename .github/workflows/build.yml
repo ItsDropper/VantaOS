@@ -389,6 +389,13 @@ jobs:
           gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
             scripts/test_event_api.c -o /tmp/vantaos-event-api-test
           /tmp/vantaos-event-api-test
+      - name: Test bounded IRQ deferred wake publication
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -pthread \
+            -Iscripts/test_stubs_deferred -Iinclude \
+            scripts/test_deferred_wake.c kernel/proc/deferred_wake.c \
+            -o /tmp/vantaos-deferred-wake-test
+          /tmp/vantaos-deferred-wake-test
       - name: Test kernel barrier API contract
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
@@ -1672,6 +1679,11 @@ jobs:
             fi
             if [ "$cpus" -gt 1 ] && ! grep -q "VANTAOS_SMP_REMOTE_WAKE_OK" "$log"; then
               echo "Remote process wakeup did not pass at ${memory} MiB."
+              cat "$log"
+              exit 1
+            fi
+            if [ "$cpus" -gt 1 ] && ! grep -q "VANTAOS_SMP_DEFERRED_IRQ_WAKE_OK" "$log"; then
+              echo "IRQ-deferred wait-queue wake did not pass at ${memory} MiB."
               cat "$log"
               exit 1
             fi

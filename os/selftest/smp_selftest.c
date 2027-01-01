@@ -9,6 +9,8 @@
  * Test-only kernel regression probes. This translation unit is empty in
  * ordinary builds; VANTAOS_SELF_TEST enables the test implementation.
  */
+#include "apic.h"
+#include "device_irq.h"
 #include "desktop_process.h"
 #include "filesystem.h"
 #include "fat32.h"
@@ -368,6 +370,185 @@ static int smp_remote_wake_probe_wait(void)
 }
 
 
+static process_wait_queue_t smp_deferred_wake_queue;
+static uint32_t smp_deferred_wake_target_cpu;
+static uint32_t smp_deferred_wake_target_pid;
+static uint8_t smp_deferred_wake_vector;
+static volatile uint32_t smp_deferred_wake_ready;
+static volatile uint32_t smp_deferred_wake_irq_seen;
+static volatile uint32_t smp_deferred_wake_publish_failed;
+static volatile uint32_t smp_deferred_wake_target_done;
+static volatile uint32_t smp_deferred_wake_worker_failed;
+static volatile uint32_t smp_deferred_wake_observed_cpu;
+
+static void smp_deferred_wake_irq_handler(uint8_t vector, void *context)
+{
+    (void)vector;
+    (void)context;
+    __atomic_store_n(&smp_deferred_wake_ready, 1U, __ATOMIC_RELEASE);
+    if (!process_wait_queue_wake_one_deferred(&smp_deferred_wake_queue))
+        __atomic_store_n(&smp_deferred_wake_publish_failed, 1U,
+                         __ATOMIC_RELEASE);
+    __atomic_store_n(&smp_deferred_wake_irq_seen, 1U, __ATOMIC_RELEASE);
+}
+
+static void smp_deferred_wake_target_entry(void)
+{
+    for (;;)
+    {
+        uint64_t flags = process_wait_queue_lock(&smp_deferred_wake_queue);
+        if (__atomic_load_n(&smp_deferred_wake_ready, __ATOMIC_ACQUIRE) != 0U)
+        {
+            process_wait_queue_unlock(&smp_deferred_wake_queue, flags);
+            break;
+        }
+        if (!process_wait_queue_sleep_locked(&smp_deferred_wake_queue, flags))
+        {
+            __atomic_store_n(&smp_deferred_wake_worker_failed, 1U,
+                             __ATOMIC_RELEASE);
+            break;
+        }
+    }
+
+    __atomic_store_n(&smp_deferred_wake_observed_cpu, process_current_cpu_id(),
+                     __ATOMIC_RELEASE);
+    __atomic_store_n(&smp_deferred_wake_target_done, 1U, __ATOMIC_RELEASE);
+}
+
+static int smp_deferred_wake_probe_initialize(void)
+{
+    smp_deferred_wake_target_cpu = UINT32_MAX;
+    smp_deferred_wake_target_pid = 0U;
+    smp_deferred_wake_vector = 0U;
+    smp_deferred_wake_ready = 0U;
+    smp_deferred_wake_irq_seen = 0U;
+    smp_deferred_wake_publish_failed = 0U;
+    smp_deferred_wake_target_done = 0U;
+    smp_deferred_wake_worker_failed = 0U;
+    smp_deferred_wake_observed_cpu = UINT32_MAX;
+    process_wait_queue_init(&smp_deferred_wake_queue);
+
+    for (uint32_t cpu = 0U; cpu < smp_cpu_count(); cpu++)
+    {
+        if (!smp_cpu_is_bsp(cpu) && cpu_local_get(cpu))
+        {
+            smp_deferred_wake_target_cpu = cpu;
+            break;
+        }
+    }
+    if (smp_deferred_wake_target_cpu == UINT32_MAX ||
+        !device_irq_vector_claim(&smp_deferred_wake_vector) ||
+        !device_irq_vector_register(smp_deferred_wake_vector,
+                                    smp_deferred_wake_irq_handler, NULL))
+    {
+        if (smp_deferred_wake_vector != 0U)
+            (void)device_irq_vector_release(smp_deferred_wake_vector);
+        serial_write("VANTAOS_SMP_DEFERRED_IRQ_WAKE_FAIL\n");
+        return 0;
+    }
+
+    int pid = process_create_kernel_on_cpu("deferred-irq-waiter",
+                                           process_current_pid(),
+                                           smp_deferred_wake_target_entry,
+                                           smp_deferred_wake_target_cpu);
+    if (pid < 0)
+    {
+        (void)device_irq_vector_release(smp_deferred_wake_vector);
+        serial_write("VANTAOS_SMP_DEFERRED_IRQ_WAKE_FAIL\n");
+        return 0;
+    }
+    smp_deferred_wake_target_pid = (uint32_t)pid;
+    return 1;
+}
+
+static int smp_deferred_wake_probe_wait(void)
+{
+    process_t snapshot;
+    int sleeping = 0;
+    for (uint32_t attempt = 0U; attempt < 1500U; attempt++)
+    {
+        if (process_snapshot(smp_deferred_wake_target_pid, &snapshot) &&
+            snapshot.state == PROCESS_SLEEPING &&
+            snapshot.wait_queue == &smp_deferred_wake_queue &&
+            snapshot.affinity_cpu == smp_deferred_wake_target_cpu)
+        {
+            sleeping = 1;
+            break;
+        }
+        __asm__ volatile ("sti; hlt" ::: "memory");
+    }
+
+    if (!sleeping)
+    {
+        (void)process_terminate(smp_deferred_wake_target_pid);
+        (void)device_irq_vector_release(smp_deferred_wake_vector);
+        serial_write("VANTAOS_SMP_DEFERRED_IRQ_WAKE_FAIL\n");
+        return 0;
+    }
+
+    const cpu_local_t *target = cpu_local_get(smp_deferred_wake_target_cpu);
+    if (!target ||
+        !apic_send_fixed_ipi(target->apic_id, smp_deferred_wake_vector))
+    {
+        (void)process_terminate(smp_deferred_wake_target_pid);
+        (void)device_irq_vector_release(smp_deferred_wake_vector);
+        serial_write("VANTAOS_SMP_DEFERRED_IRQ_WAKE_FAIL\n");
+        return 0;
+    }
+
+    uint32_t attempts = 0U;
+    while (attempts++ < 1500U &&
+           (__atomic_load_n(&smp_deferred_wake_irq_seen, __ATOMIC_ACQUIRE) == 0U ||
+            __atomic_load_n(&smp_deferred_wake_target_done,
+                            __ATOMIC_ACQUIRE) == 0U))
+        __asm__ volatile ("sti; hlt" ::: "memory");
+
+    uint32_t irq_seen = __atomic_load_n(&smp_deferred_wake_irq_seen,
+                                        __ATOMIC_ACQUIRE);
+    uint32_t done = __atomic_load_n(&smp_deferred_wake_target_done,
+                                    __ATOMIC_ACQUIRE);
+    uint32_t publish_failed = __atomic_load_n(
+        &smp_deferred_wake_publish_failed, __ATOMIC_ACQUIRE);
+    uint32_t worker_failed = __atomic_load_n(
+        &smp_deferred_wake_worker_failed, __ATOMIC_ACQUIRE);
+    uint32_t observed_cpu = __atomic_load_n(
+        &smp_deferred_wake_observed_cpu, __ATOMIC_ACQUIRE);
+
+    /*
+     * The one-shot IPI is quiescent once the callback has reported completion;
+     * release also waits for the admitted dispatcher to leave its callback.
+     */
+    /*
+     * Release is itself the quiescence barrier. Run it even when the callback
+     * was not observed: it closes admission and waits for any admitted
+     * dispatcher before the vector can be reused. Skipping release on timeout
+     * would leak the claimed vector and leave its handler registered.
+     */
+    int release_ok = device_irq_vector_release(smp_deferred_wake_vector);
+
+    int ok = irq_seen != 0U && release_ok && publish_failed == 0U &&
+             done != 0U &&
+             worker_failed == 0U &&
+             observed_cpu == smp_deferred_wake_target_cpu;
+    if (!ok)
+    {
+        /*
+         * Cleanup uses the ordinary process-context wake path. This is not
+         * counted as success; it only prevents a failed probe from stranding
+         * its test process.
+         */
+        __atomic_store_n(&smp_deferred_wake_ready, 1U, __ATOMIC_RELEASE);
+        (void)process_wake(smp_deferred_wake_target_pid);
+        if (done == 0U)
+            (void)process_terminate(smp_deferred_wake_target_pid);
+        serial_write("VANTAOS_SMP_DEFERRED_IRQ_WAKE_FAIL\n");
+        return 0;
+    }
+
+    serial_write("VANTAOS_SMP_DEFERRED_IRQ_WAKE_OK\n");
+    return 1;
+}
+
 static uint32_t smp_migration_bsp_cpu;
 static uint32_t smp_migration_target_cpu;
 static volatile uint32_t smp_migration_target_pid;
@@ -548,6 +729,8 @@ void os_selftest_run_smp_probes(void)
         (void)smp_scheduler_probe_wait();
     if (smp_cpu_count() > 1U && smp_remote_wake_probe_initialize())
         (void)smp_remote_wake_probe_wait();
+    if (smp_cpu_count() > 1U && smp_deferred_wake_probe_initialize())
+        (void)smp_deferred_wake_probe_wait();
     if (smp_cpu_count() > 1U && smp_process_migration_probe_initialize())
         (void)smp_process_migration_probe_wait();
 }

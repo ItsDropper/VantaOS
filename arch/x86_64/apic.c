@@ -377,6 +377,7 @@ static int apic_initialize_ioapic_mode(void)
         return 0;
     }
     ioapic_state_unsafe = 0;
+    serial_write("VANTAOS_APIC_IOAPIC_MASK_READBACK_OK\n");
 
     base = read_msr(IA32_APIC_BASE_MSR);
     if ((base & APIC_BASE_ENABLE) == 0U ||

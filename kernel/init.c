@@ -141,6 +141,9 @@ void kernel_initialize(const vanta_boot_info_t* boot_info)
     pci_initialize();
     ktrace_emit(KTRACE_EVENT_BOOT_PHASE, KTRACE_CPU_UNKNOWN, 4U, 1U);
     heap_initialize();
+#ifdef VANTAOS_SELF_TEST
+    kernel_heap_selftest();
+#endif
 
     /* Phase 4: hand ownership to the bus/device subsystem coordinators. */
     drivers_initialize();

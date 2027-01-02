@@ -34,6 +34,15 @@ int apic_ioapic_mask_all(const apic_ioapic_register_io_t* io,
         uint32_t low = io->read(io->context, low_register);
         io->write(io->context, low_register,
                   low | APIC_IOAPIC_REDIR_MASK);
+
+        /*
+         * Do not treat a posted or ignored MMIO write as proof that the
+         * interrupt source is quiesced. The caller may enable PIC fallback
+         * only after every redirection entry is observed masked.
+         */
+        uint32_t verified = io->read(io->context, low_register);
+        if ((verified & APIC_IOAPIC_REDIR_MASK) == 0U)
+            return 0;
     }
     return 1;
 }

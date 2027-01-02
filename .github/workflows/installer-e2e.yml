@@ -372,10 +372,12 @@ jobs:
           sleep 1
           for marker in \
             VANTAOS_UEFI_LOADER_START \
+            VANTAOS_UEFI_BOOT_DEVICE_IDENTITY_READY \
             VANTAOS_UEFI_ELF_LOADED \
             VANTAOS_UEFI_EXIT_BOOT_SERVICES_OK \
             VANTAOS_UEFI_KERNEL_HANDOFF \
             VANTAOS_UEFI_STORAGE_POLICY_WRITABLE \
+            VANTAOS_FAT32_BOOT_DATA_VOLUME_SELECTED \
             VANTAOS_BOOT_OK; do
             if ! grep -q "$marker" "$log"; then
               echo "Missing installed-boot marker $marker"
@@ -385,7 +387,10 @@ jobs:
           done
           if grep -q 'VANTAOS_KERNEL_PANIC_BEGIN' "$log" ||
              grep -q 'VANTAOS_FAT32_NO_USABLE_VOLUME' "$log" ||
-             grep -q 'VANTAOS_FAT32_SELECTED_VOLUME_MOUNT_FAIL' "$log"; then
+             grep -q 'VANTAOS_FAT32_SELECTED_VOLUME_MOUNT_FAIL' "$log" ||
+             grep -q 'VANTAOS_FAT32_BOOT_DATA_VOLUME_NOT_FOUND' "$log" ||
+             grep -q 'VANTAOS_FAT32_BOOT_DATA_VOLUME_AMBIGUOUS' "$log" ||
+             grep -q 'VANTAOS_FAT32_BOOT_DATA_VOLUME_MOUNT_FAIL' "$log"; then
             echo "Installed system panicked or could not mount its persistent FAT32 volume."
             cat "$log"
             exit 1

@@ -90,8 +90,12 @@ int main(void)
     wr32(d.data+SS+88U,sum);refresh_crc(d.data+SS);
     wr32(d.data+BACKUP_HEADER*SS+88U,sum);refresh_crc(d.data+BACKUP_HEADER*SS);
     assert(partition_scan(memread,&d,d.sectors,out,PARTITION_SCAN_MAX,&n)==PARTITION_SCAN_BAD_TABLE);
-    wipe(&d);d.data[510]=0x55;d.data[511]=0xAA;mbr_entry(d.data,0U,0x0CU,10U,100U);
+    wipe(&d);d.data[510]=0x55;d.data[511]=0xAA;
+    d.data[440]=0x12U;d.data[441]=0x34U;d.data[442]=0x56U;d.data[443]=0x78U;
+    mbr_entry(d.data,0U,0x0CU,10U,100U);
     assert(partition_scan(memread,&d,d.sectors,out,PARTITION_SCAN_MAX,&n)==PARTITION_SCAN_OK&&n==1U);
+    assert(out[0].start_lba==10U&&out[0].sector_count==100U);
+    assert(out[0].mbr_disk_signature[0]==0x12U&&out[0].mbr_disk_signature[3]==0x78U);
     for (unsigned i = 0U; i < 16U; ++i) {
         assert(out[0].type_guid[i] == 0U);
         assert(out[0].unique_guid[i] == 0U);

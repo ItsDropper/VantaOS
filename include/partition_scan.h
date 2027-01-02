@@ -19,6 +19,8 @@ typedef struct {
     uint8_t type_guid[16];
     /* GPT unique partition GUID; all zero for MBR partitions. */
     uint8_t unique_guid[16];
+    /* Four-byte MBR disk signature; zero for GPT partitions. */
+    uint8_t mbr_disk_signature[4];
     char name[PARTITION_NAME_MAX];
 } partition_scan_entry_t;
 typedef enum {

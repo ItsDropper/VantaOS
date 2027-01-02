@@ -93,6 +93,24 @@ static void boot_info_adapter_probe(const vanta_boot_info_t* normalized)
         (normalized->flags & VANTA_BOOT_FLAG_MEMORY_MAP_VALID) != 0 &&
         normalized->memory_region_count > 0U && ok;
 
+    if ((normalized->flags & VANTA_BOOT_FLAG_DEVICE_IDENTITY_VALID) != 0U)
+    {
+        int signature_present = 0;
+        const size_t signature_length =
+            normalized->boot_device_identity_scheme ==
+                VANTA_BOOT_DEVICE_IDENTITY_GPT ? 16U :
+            normalized->boot_device_identity_scheme ==
+                VANTA_BOOT_DEVICE_IDENTITY_MBR ? 4U : 0U;
+        for (size_t i = 0U; i < signature_length; ++i)
+            signature_present |= normalized->boot_device_signature[i] != 0U;
+        ok = signature_length != 0U && signature_present &&
+             normalized->boot_device_partition_number != 0U &&
+             normalized->boot_device_partition_size_lba != 0U &&
+             normalized->boot_device_partition_start_lba <=
+                 UINT64_MAX - normalized->boot_device_partition_size_lba &&
+             ok;
+    }
+
     serial_write(ok ?
         "VANTAOS_BOOT_INFO_ADAPTER_OK\n" :
         "VANTAOS_BOOT_INFO_ADAPTER_FAIL\n");

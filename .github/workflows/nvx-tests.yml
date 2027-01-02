@@ -200,6 +200,7 @@ on:
       - "include/nvx_gsp_ce.h"
       - "include/nvx_gsp_gpfifo.h"
       - "scripts/test_nvx_gsp_rmapi.c"
+      - "drivers/gpu/nvx/gsp/nvx_gsp_rmapi.c"
       - "include/nvx_gsp_static_info.h"
       - "include/nvx_gsp_rmapi.h"
       - "scripts/test_nvx_gsp_system_info.c"
@@ -222,6 +223,8 @@ on:
       - "scripts/test_nvx_gsp_falcon.c"
       - "scripts/test_nvx_gsp_quiesce.c"
       - "scripts/test_nvx_gsp_adapter.c"
+      - "drivers/gpu/nvx/gsp/nvx_gsp_adapter.c"
+      - "drivers/gpu/nvx/gsp/nvx_hwval_kernel.c"
       - "scripts/test_nvx_hwval.c"
       - "include/nvx_hwval.h"
       - "include/nvx_hwval_kernel.h"
@@ -446,7 +449,7 @@ jobs:
             scripts/test_nvx_gsp_rmapi.c drivers/gpu/nvx/gsp/nvx_gsp_rmapi.c \
             -o /tmp/vantaos-nvx-gsp-rmapi-test
 
-      - name: Test GSP RM allocation, control, free payloads and status decoding
+      - name: Test GSP RM payloads, status decoding and core-object timeout resume
         run: /tmp/vantaos-nvx-gsp-rmapi-test
 
       - name: Compile GSP static-info decoder tests with strict warnings

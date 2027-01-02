@@ -24,6 +24,11 @@
 #define ADAPTER_QUEUE_BYTES     (64U * 1024U)
 #define ADAPTER_TIMEOUT_MS      2000U
 #define ADAPTER_POLL_MS         5U
+#define ADAPTER_RM_CLIENT_HANDLE  0x100U
+#define ADAPTER_RM_DEVICE_HANDLE  0x101U
+#define ADAPTER_RM_VASPACE_HANDLE 0x102U
+#define ADAPTER_RM_DEVICE_VA_SIZE (UINT64_C(1) << 40U)
+#define ADAPTER_RM_VASPACE_LIMIT  ((UINT64_C(1) << 48U) - 1U)
 
 nvx_gsp_handoff_result_t nvx_gsp_adapter_check_handoff(
     const nvx_mmio_region_t *bar0, uint16_t pci_command,
@@ -68,6 +73,42 @@ done:
     return local.result;
 }
 
+void nvx_gsp_adapter_capture_rm_progress(
+    nvx_gsp_adapter_rm_progress_t *out,
+    const nvx_gsp_rm_core_objects_t *objects)
+{
+    if(!out)return;
+    memset(out,0,sizeof(*out));
+    if(!objects)return;
+    out->client_handle=objects->client_handle;
+    out->device_handle=objects->device_handle;
+    out->vaspace_handle=objects->vaspace_handle;
+    out->client_created=objects->client_created;
+    out->device_created=objects->device_created;
+    out->vaspace_created=objects->vaspace_created;
+    out->in_flight_stage=objects->in_flight_stage;
+    memcpy(out->operation,objects->operation,sizeof(out->operation));
+}
+
+int nvx_gsp_adapter_rm_progress_complete(
+    const nvx_gsp_adapter_rm_progress_t *progress)
+{
+    if(!progress||progress->create_status!=NVX_GSP_RMAPI_OK||
+       progress->independent_rpc_validated!=1U||
+       progress->client_handle==0U||progress->device_handle==0U||
+       progress->vaspace_handle==0U||progress->client_created!=1U||
+       progress->device_created!=1U||progress->vaspace_created!=1U||
+       progress->in_flight_stage!=0U)
+        return 0;
+    for(unsigned i=0U;i<3U;i++) {
+        if(progress->operation[i].status!=NVX_GSP_RMAPI_OK||
+           progress->operation[i].remote_status!=0U||
+           progress->operation[i].response_size<32U)
+            return 0;
+    }
+    return 1;
+}
+
 #ifndef NVX_GSP_ADAPTER_HOST_TEST
 
 /* Bounded, always-terminated copy; the freestanding kernel has no strncpy. */
@@ -87,10 +128,20 @@ static nvx_firmware_provider_t g_provider;
 static nvx_gsp_system_info_t g_facts;             /* intentionally empty */
 static uint8_t g_session_live;
 static nvx_gsp_adapter_progress_t g_progress;
+static nvx_gsp_rm_core_objects_t g_core_objects;
+static uint8_t g_rm_scratch[NVX_GSP_RMAPI_MAX_PARAMS];
+static uint8_t g_rm_response[NVX_GSP_RMAPI_MAX_PARAMS];
+static uint32_t g_rm_create_status;
+static uint32_t g_rm_destroy_status;
+static uint8_t g_rm_independent_rpc_validated;
 
 const nvx_gsp_adapter_progress_t *nvx_gsp_adapter_progress(void)
 {
     g_progress.session_live = g_session_live;
+    nvx_gsp_adapter_capture_rm_progress(&g_progress.rm,&g_core_objects);
+    g_progress.rm.create_status=g_rm_create_status;
+    g_progress.rm.destroy_status=g_rm_destroy_status;
+    g_progress.rm.independent_rpc_validated=g_rm_independent_rpc_validated;
     return &g_progress;
 }
 
@@ -104,6 +155,90 @@ static void say(const nvx_bringup_io_t *io, const char *s)
 {
     if (io && io->text)
         io->text(s, io->context);
+}
+
+static int rm_objects_active(void)
+{
+    return g_core_objects.client_created||g_core_objects.device_created||
+        g_core_objects.vaspace_created||g_core_objects.in_flight_stage||
+        g_core_objects.in_flight_operation.handle.valid;
+}
+
+int nvx_gsp_adapter_create_core_objects(void)
+{
+    nvx_gsp_rmapi_status_t status;
+    if(!g_session_live||!g_session.gsp_rm_initialized||
+       !g_session.rpc_manager.initialized) {
+        status=NVX_GSP_RMAPI_BUSY;
+        goto done;
+    }
+    if(g_core_objects.in_flight_stage>=NVX_GSP_RM_CORE_FREE_VASPACE) {
+        status=NVX_GSP_RMAPI_BUSY;
+        goto done;
+    }
+    if(g_core_objects.in_flight_stage>=NVX_GSP_RM_CORE_CREATE_CLIENT&&
+       g_core_objects.in_flight_stage<=NVX_GSP_RM_CORE_CREATE_VASPACE) {
+        status=nvx_gsp_rm_resume_core_objects(&g_session.rpc_manager,
+            &g_core_objects,g_rm_scratch,sizeof(g_rm_scratch),g_rm_response,
+            sizeof(g_rm_response),ADAPTER_TIMEOUT_MS,ADAPTER_POLL_MS,
+            adapter_delay,NULL);
+    } else if(g_core_objects.client_created&&g_core_objects.device_created&&
+              g_core_objects.vaspace_created) {
+        status=NVX_GSP_RMAPI_OK;
+    } else {
+        status=nvx_gsp_rm_create_core_objects(&g_session.rpc_manager,
+            ADAPTER_RM_CLIENT_HANDLE,ADAPTER_RM_DEVICE_HANDLE,
+            ADAPTER_RM_VASPACE_HANDLE,0U,ADAPTER_RM_DEVICE_VA_SIZE,
+            ADAPTER_RM_VASPACE_LIMIT,g_rm_scratch,sizeof(g_rm_scratch),
+            g_rm_response,sizeof(g_rm_response),ADAPTER_TIMEOUT_MS,
+            ADAPTER_POLL_MS,adapter_delay,NULL,&g_core_objects);
+    }
+done:
+    g_rm_create_status=(uint32_t)status;
+    if(status==NVX_GSP_RMAPI_OK&&g_core_objects.client_created&&
+       g_core_objects.device_created&&g_core_objects.vaspace_created&&
+       !g_core_objects.in_flight_stage)
+        g_rm_independent_rpc_validated=1U;
+    (void)nvx_gsp_adapter_progress();
+    return status==NVX_GSP_RMAPI_OK?0:1;
+}
+
+int nvx_gsp_adapter_destroy_core_objects(void)
+{
+    nvx_gsp_rmapi_status_t status;
+    if(!g_session_live) {
+        status=NVX_GSP_RMAPI_BUSY;
+        goto done;
+    }
+    if(!rm_objects_active()) {
+        status=NVX_GSP_RMAPI_OK;
+        goto done;
+    }
+    if(!g_session.gsp_rm_initialized||!g_session.rpc_manager.initialized) {
+        status=NVX_GSP_RMAPI_BUSY;
+        goto done;
+    }
+    if(g_core_objects.in_flight_stage>=NVX_GSP_RM_CORE_CREATE_CLIENT&&
+       g_core_objects.in_flight_stage<=NVX_GSP_RM_CORE_CREATE_VASPACE) {
+        status=nvx_gsp_rm_resume_core_objects(&g_session.rpc_manager,
+            &g_core_objects,g_rm_scratch,sizeof(g_rm_scratch),g_rm_response,
+            sizeof(g_rm_response),ADAPTER_TIMEOUT_MS,ADAPTER_POLL_MS,
+            adapter_delay,NULL);
+        /*
+         * A definitive allocation rejection may have rolled every parent
+         * object back successfully. In that case shutdown is safe to continue.
+         * Any retained flag or in-flight handle still blocks quiescence.
+         */
+        if(status!=NVX_GSP_RMAPI_OK&&rm_objects_active())goto done;
+    }
+    status=nvx_gsp_rm_destroy_core_objects(&g_session.rpc_manager,
+        &g_core_objects,g_rm_scratch,sizeof(g_rm_scratch),g_rm_response,
+        sizeof(g_rm_response),ADAPTER_TIMEOUT_MS,ADAPTER_POLL_MS,
+        adapter_delay,NULL);
+done:
+    g_rm_destroy_status=(uint32_t)status;
+    (void)nvx_gsp_adapter_progress();
+    return status==NVX_GSP_RMAPI_OK?0:1;
 }
 
 static void say_hex(const nvx_bringup_io_t *io, const char *label, uint64_t v)
@@ -155,6 +290,16 @@ int nvx_gsp_adapter_start(const nvx_bringup_io_t *io, const char *firmware_versi
         say(io, "nvx gsp: a session already owns the device; run 'nvx gsp stop' first.\n");
         return 1;
     }
+    if(rm_objects_active()) {
+        say(io, "nvx gsp: previous RM object state is still retained; refusing a new session.\n");
+        return 1;
+    }
+    g_core_objects=(nvx_gsp_rm_core_objects_t){0};
+    memset(g_rm_scratch,0,sizeof(g_rm_scratch));
+    memset(g_rm_response,0,sizeof(g_rm_response));
+    g_rm_create_status=NVX_GSP_RMAPI_OK;
+    g_rm_destroy_status=NVX_GSP_RMAPI_OK;
+    g_rm_independent_rpc_validated=0U;
     memset(&g_progress, 0, sizeof(g_progress));
     copy_text(g_progress.firmware_version, sizeof(g_progress.firmware_version),
               firmware_version);
@@ -266,13 +411,18 @@ int nvx_gsp_adapter_stop(const nvx_bringup_io_t *io)
         say(io, "nvx gsp: no session to stop.\n");
         return 1;
     }
+    g_progress.stop_attempted=1U;
+    if(rm_objects_active()&&nvx_gsp_adapter_destroy_core_objects()!=0) {
+        g_progress.stop_ok=0U;
+        say(io, "nvx gsp: RM object release is not complete; session and DMA remain owned.\n");
+        return 1;
+    }
     memset(&g_quiesce, 0, sizeof(g_quiesce));
     g_quiesce.delay_ms = adapter_delay;
     g_quiesce.timeout_ms = ADAPTER_TIMEOUT_MS;
     g_quiesce.poll_interval_ms = ADAPTER_POLL_MS;
 
     status = nvx_gsp_platform_shutdown(&g_session, nvx_gsp_ga10x_quiesce, &g_quiesce);
-    g_progress.stop_attempted = 1U;
     g_progress.shutdown_status = (uint32_t)status;
     g_progress.quiesce_gsp = g_quiesce.gsp;
     g_progress.quiesce_sec2 = g_quiesce.sec2;

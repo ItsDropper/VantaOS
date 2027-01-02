@@ -84,6 +84,7 @@ static nvx_gsp_rmapi_status_t submit(
        overlaps(scratch,scratch_size,response,response_capacity))
         return NVX_GSP_RMAPI_INVALID_ARGUMENT;
     *out=(nvx_gsp_rmapi_result_t){0};
+    out->remote_status=UINT32_MAX;
     status=nvx_gsp_rpc_submit(manager,NVX_GSP_RPC_HEADER_VERSION_R535,
         NVX_GSP_RPC_SIGNATURE_R535,function,function,request,request_size,
         scratch,scratch_size,response,response_capacity,&handle);
@@ -164,6 +165,7 @@ nvx_gsp_rmapi_status_t nvx_gsp_rmapi_wait(
        overlaps(manager,sizeof(*manager),scratch,scratch_size)||
        overlaps(scratch,scratch_size,response,response_capacity))
         return NVX_GSP_RMAPI_INVALID_ARGUMENT;
+    operation->remote_status=UINT32_MAX;
     for(;;) {
         nvx_gsp_rpc_view_t unmatched={0};
         nvx_gsp_rpc_result_t result={0};
@@ -173,9 +175,13 @@ nvx_gsp_rmapi_status_t nvx_gsp_rmapi_wait(
             manager,&operation->handle,&result);
         if(queried==NVX_GSP_RPC_COMPLETE) {
             uint32_t remote_status=UINT32_MAX;
+            nvx_gsp_rmapi_status_t decoded;
             operation->response_size=result.response_size;
-            return nvx_gsp_rmapi_decode_status(operation,response,
+            operation->remote_status=UINT32_MAX;
+            decoded=nvx_gsp_rmapi_decode_status(operation,response,
                 result.response_size,&remote_status);
+            operation->remote_status=remote_status;
+            return decoded;
         }
         if(queried==NVX_GSP_RPC_FAILED||queried==NVX_GSP_RPC_DEVICE_LOST)
             return NVX_GSP_RMAPI_RPC_ERROR;
@@ -272,8 +278,11 @@ nvx_gsp_rmapi_status_t nvx_gsp_rm_map_memory_dma_sync(
     if(s!=NVX_GSP_RMAPI_OK)return s;
     s=nvx_gsp_rmapi_wait(manager,out,scratch,scratch_size,response,
         response_capacity,timeout_ms,poll_interval_ms,delay_ms,delay_context);
-    if(s==NVX_GSP_RMAPI_TIMEOUT)return s;
-    (void)nvx_gsp_rpc_release(manager,&out->handle);
+    if(s!=NVX_GSP_RMAPI_OK&&s!=NVX_GSP_RMAPI_REMOTE_ERROR)
+        return s; /* ambiguous outcome: preserve the caller's live handle */
+    if(out->handle.valid&&
+       nvx_gsp_rpc_release(manager,&out->handle)!=NVX_GSP_RPC_OK)
+        return NVX_GSP_RMAPI_RPC_ERROR;
     if(s!=NVX_GSP_RMAPI_OK)return s;
     return nvx_gsp_rm_map_memory_dma_result(out,response,out->response_size,
                                              out_dma_offset);
@@ -293,21 +302,202 @@ nvx_gsp_rmapi_status_t nvx_gsp_rm_unmap_memory_dma_sync(
     if(s!=NVX_GSP_RMAPI_OK)return s;
     s=nvx_gsp_rmapi_wait(manager,out,scratch,scratch_size,response,
         response_capacity,timeout_ms,poll_interval_ms,delay_ms,delay_context);
-    if(s!=NVX_GSP_RMAPI_TIMEOUT)
-        (void)nvx_gsp_rpc_release(manager,&out->handle);
+    if(s==NVX_GSP_RMAPI_OK||s==NVX_GSP_RMAPI_REMOTE_ERROR) {
+        if(out->handle.valid&&
+           nvx_gsp_rpc_release(manager,&out->handle)!=NVX_GSP_RPC_OK)
+            return NVX_GSP_RMAPI_RPC_ERROR;
+    }
     return s;
 }
 
-static nvx_gsp_rmapi_status_t free_core_object(
-    nvx_gsp_rpc_manager_t *manager,uint32_t root,uint32_t parent,
-    uint32_t object,void *scratch,size_t scratch_size,void *response,
-    size_t response_capacity,uint32_t timeout_ms,uint32_t poll_interval_ms,
+
+static void record_core_operation(nvx_gsp_rm_core_objects_t *objects,
+    uint8_t stage,nvx_gsp_rmapi_status_t status,
+    const nvx_gsp_rmapi_result_t *operation)
+{
+    nvx_gsp_rm_core_operation_record_t *record;
+    if(!objects||!operation||stage<NVX_GSP_RM_CORE_CREATE_CLIENT||
+       stage>NVX_GSP_RM_CORE_FREE_CLIENT)
+        return;
+    record=&objects->operation[stage-1U];
+    record->status=(uint32_t)status;
+    record->remote_status=operation->remote_status;
+    record->response_size=operation->response_size>UINT32_MAX?
+        UINT32_MAX:(uint32_t)operation->response_size;
+}
+
+static void clear_core_in_flight(nvx_gsp_rm_core_objects_t *objects)
+{
+    if(!objects)return;
+    objects->in_flight_stage=0U;
+    objects->in_flight_operation=(nvx_gsp_rmapi_result_t){0};
+}
+
+static void mark_core_created(nvx_gsp_rm_core_objects_t *objects,uint8_t stage)
+{
+    if(stage==NVX_GSP_RM_CORE_CREATE_CLIENT)objects->client_created=1U;
+    else if(stage==NVX_GSP_RM_CORE_CREATE_DEVICE)objects->device_created=1U;
+    else if(stage==NVX_GSP_RM_CORE_CREATE_VASPACE)objects->vaspace_created=1U;
+}
+
+static void mark_core_freed(nvx_gsp_rm_core_objects_t *objects,uint8_t stage)
+{
+    if(stage==NVX_GSP_RM_CORE_FREE_VASPACE)objects->vaspace_created=0U;
+    else if(stage==NVX_GSP_RM_CORE_FREE_DEVICE)objects->device_created=0U;
+    else if(stage==NVX_GSP_RM_CORE_FREE_CLIENT)objects->client_created=0U;
+}
+
+static nvx_gsp_rmapi_status_t wait_core_operation(
+    nvx_gsp_rpc_manager_t *manager,nvx_gsp_rm_core_objects_t *objects,
+    void *scratch,size_t scratch_size,void *response,size_t response_capacity,
+    uint32_t timeout_ms,uint32_t poll_interval_ms,
+    nvx_gsp_rmapi_delay_fn delay_ms,void *delay_context)
+{
+    uint8_t stage;
+    nvx_gsp_rmapi_status_t status;
+    if(!manager||!objects||!objects->in_flight_stage||
+       !objects->in_flight_operation.handle.valid)
+        return NVX_GSP_RMAPI_INVALID_ARGUMENT;
+    stage=objects->in_flight_stage;
+    if((stage<=NVX_GSP_RM_CORE_CREATE_VASPACE&&
+        objects->in_flight_operation.function!=NVX_GSP_RPC_FN_RM_ALLOC)||
+       (stage>=NVX_GSP_RM_CORE_FREE_VASPACE&&
+        objects->in_flight_operation.function!=NVX_GSP_RPC_FN_FREE))
+        return NVX_GSP_RMAPI_INVALID_ARGUMENT;
+    status=nvx_gsp_rmapi_wait(manager,&objects->in_flight_operation,
+        scratch,scratch_size,response,response_capacity,timeout_ms,
+        poll_interval_ms,delay_ms,delay_context);
+    record_core_operation(objects,stage,status,&objects->in_flight_operation);
+
+    /*
+     * A decoded success or remote RM rejection is terminal. Transport loss,
+     * malformed replies and timeouts retain the handle and stage: callers
+     * must resume the same operation or quiesce the GSP before reuse.
+     */
+    if(status!=NVX_GSP_RMAPI_OK&&status!=NVX_GSP_RMAPI_REMOTE_ERROR)
+        return status;
+    if(nvx_gsp_rpc_release(manager,&objects->in_flight_operation.handle)!=
+       NVX_GSP_RPC_OK)
+        return NVX_GSP_RMAPI_RPC_ERROR;
+    clear_core_in_flight(objects);
+    return status;
+}
+
+static nvx_gsp_rmapi_status_t submit_core_allocation(
+    nvx_gsp_rpc_manager_t *manager,nvx_gsp_rm_core_objects_t *objects,
+    uint8_t stage,uint32_t client,uint32_t parent,uint32_t object,
+    uint32_t class_id,const void *params,size_t params_size,
+    void *scratch,size_t scratch_size,void *response,size_t response_capacity,
+    uint32_t timeout_ms,uint32_t poll_interval_ms,
     nvx_gsp_rmapi_delay_fn delay_ms,void *delay_context)
 {
     nvx_gsp_rmapi_result_t operation={0};
-    return nvx_gsp_rm_free_sync(manager,root,parent,object,scratch,scratch_size,
-        response,response_capacity,timeout_ms,poll_interval_ms,delay_ms,
-        delay_context,&operation);
+    nvx_gsp_rmapi_status_t status=nvx_gsp_rm_alloc_sync(manager,client,parent,
+        object,class_id,0U,params,params_size,scratch,scratch_size,response,
+        response_capacity,timeout_ms,poll_interval_ms,delay_ms,delay_context,
+        &operation);
+    record_core_operation(objects,stage,status,&operation);
+    if(operation.handle.valid) {
+        objects->in_flight_stage=stage;
+        objects->in_flight_operation=operation;
+        return status;
+    }
+    if(status==NVX_GSP_RMAPI_OK)
+        mark_core_created(objects,stage);
+    return status;
+}
+
+static nvx_gsp_rmapi_status_t submit_core_free(
+    nvx_gsp_rpc_manager_t *manager,nvx_gsp_rm_core_objects_t *objects,
+    uint8_t stage,uint32_t root,uint32_t parent,uint32_t object,
+    void *scratch,size_t scratch_size,void *response,size_t response_capacity,
+    uint32_t timeout_ms,uint32_t poll_interval_ms,
+    nvx_gsp_rmapi_delay_fn delay_ms,void *delay_context)
+{
+    nvx_gsp_rmapi_result_t operation={0};
+    nvx_gsp_rmapi_status_t status=nvx_gsp_rm_free_sync(manager,root,parent,
+        object,scratch,scratch_size,response,response_capacity,timeout_ms,
+        poll_interval_ms,delay_ms,delay_context,&operation);
+    record_core_operation(objects,stage,status,&operation);
+    if(operation.handle.valid) {
+        objects->in_flight_stage=stage;
+        objects->in_flight_operation=operation;
+        return status;
+    }
+    if(status==NVX_GSP_RMAPI_OK)
+        mark_core_freed(objects,stage);
+    return status;
+}
+
+static nvx_gsp_rmapi_status_t continue_core_allocations(
+    nvx_gsp_rpc_manager_t *manager,nvx_gsp_rm_core_objects_t *objects,
+    void *scratch,size_t scratch_size,void *response,size_t response_capacity,
+    uint32_t timeout_ms,uint32_t poll_interval_ms,
+    nvx_gsp_rmapi_delay_fn delay_ms,void *delay_context)
+{
+    uint8_t params[120]={0};
+    nvx_gsp_rmapi_status_t status,cleanup;
+
+    if(!objects->client_created) {
+        /*
+         * NV0000_ALLOC_PARAMETERS from the public R535 SDK: hClient, processID,
+         * 100-byte processName, and aligned pOsPidInfo. The pointer stays NULL.
+         */
+        put32(params,objects->client_handle);
+        memcpy(params+8U,"VantaOS",7U);
+        status=submit_core_allocation(manager,objects,
+            NVX_GSP_RM_CORE_CREATE_CLIENT,0U,0U,objects->client_handle,
+            NVX_GSP_RM_CLASS_ROOT,params,120U,scratch,scratch_size,response,
+            response_capacity,timeout_ms,poll_interval_ms,delay_ms,delay_context);
+        if(status!=NVX_GSP_RMAPI_OK)return status;
+    }
+
+    if(!objects->device_created) {
+        /*
+         * NV0080_ALLOC_PARAMETERS is 56 bytes in the public R535 ABI:
+         * deviceId, hClientShare, hTargetClient, hTargetDevice, flags,
+         * vaSpaceSize, vaStartInternal, vaLimitInternal, vaMode.
+         */
+        memset(params,0,sizeof(params));
+        put32(params+16U,objects->device_flags);
+        put64(params+24U,objects->device_va_space_size);
+        status=submit_core_allocation(manager,objects,
+            NVX_GSP_RM_CORE_CREATE_DEVICE,objects->client_handle,
+            objects->client_handle,objects->device_handle,
+            NVX_GSP_RM_CLASS_DEVICE_0,params,56U,scratch,scratch_size,response,
+            response_capacity,timeout_ms,poll_interval_ms,delay_ms,delay_context);
+        if(status!=NVX_GSP_RMAPI_OK) {
+            if(objects->in_flight_stage)return status;
+            cleanup=nvx_gsp_rm_destroy_core_objects(manager,objects,scratch,
+                scratch_size,response,response_capacity,timeout_ms,
+                poll_interval_ms,delay_ms,delay_context);
+            return cleanup==NVX_GSP_RMAPI_OK?status:NVX_GSP_RMAPI_CLEANUP_FAILED;
+        }
+    }
+
+    if(!objects->vaspace_created) {
+        /*
+         * NV_MEMORY_VIRTUAL_ALLOCATION_PARAMS is 24 bytes: offset, limit,
+         * hVASpace. Use offset 0 and NV01_NULL_OBJECT as the parent address space.
+         */
+        memset(params,0,sizeof(params));
+        put64(params+8U,objects->vaspace_limit);
+        put32(params+16U,0U);
+        status=submit_core_allocation(manager,objects,
+            NVX_GSP_RM_CORE_CREATE_VASPACE,objects->client_handle,
+            objects->device_handle,objects->vaspace_handle,
+            NVX_GSP_RM_CLASS_MEMORY_VIRTUAL,params,24U,scratch,scratch_size,
+            response,response_capacity,timeout_ms,poll_interval_ms,delay_ms,
+            delay_context);
+        if(status!=NVX_GSP_RMAPI_OK) {
+            if(objects->in_flight_stage)return status;
+            cleanup=nvx_gsp_rm_destroy_core_objects(manager,objects,scratch,
+                scratch_size,response,response_capacity,timeout_ms,
+                poll_interval_ms,delay_ms,delay_context);
+            return cleanup==NVX_GSP_RMAPI_OK?status:NVX_GSP_RMAPI_CLEANUP_FAILED;
+        }
+    }
+    return NVX_GSP_RMAPI_OK;
 }
 
 nvx_gsp_rmapi_status_t nvx_gsp_rm_create_core_objects(
@@ -318,83 +508,63 @@ nvx_gsp_rmapi_status_t nvx_gsp_rm_create_core_objects(
     nvx_gsp_rmapi_delay_fn delay_ms,void *delay_context,
     nvx_gsp_rm_core_objects_t *out)
 {
-    nvx_gsp_rmapi_result_t operation={0};
-    nvx_gsp_rmapi_status_t s;
-    uint8_t params[120]={0};
-    if(out)*out=(nvx_gsp_rm_core_objects_t){0};
-    if(!manager||!client||!device||!vaspace||client==device||
+    if(!out||!manager||!client||!device||!vaspace||client==device||
        client==vaspace||device==vaspace||!scratch||!response||
        response_capacity<ALLOC_HEADER_BYTES||!timeout_ms||!poll_interval_ms||
-       !delay_ms||!out||
+       !delay_ms||
+       overlaps(out,sizeof(*out),manager,sizeof(*manager))||
        overlaps(out,sizeof(*out),scratch,scratch_size)||
        overlaps(out,sizeof(*out),response,response_capacity))
         return NVX_GSP_RMAPI_INVALID_ARGUMENT;
-    out->client_handle=client;out->device_handle=device;out->vaspace_handle=vaspace;
+    if(out->client_created||out->device_created||out->vaspace_created||
+       out->in_flight_stage||out->in_flight_operation.handle.valid)
+        return NVX_GSP_RMAPI_BUSY;
+    *out=(nvx_gsp_rm_core_objects_t){0};
+    out->client_handle=client;
+    out->device_handle=device;
+    out->vaspace_handle=vaspace;
+    out->device_flags=device_flags;
+    out->device_va_space_size=device_va_size;
+    out->vaspace_limit=vaspace_limit;
+    for(size_t i=0U;i<6U;i++)
+        out->operation[i].remote_status=UINT32_MAX;
+    return continue_core_allocations(manager,out,scratch,scratch_size,response,
+        response_capacity,timeout_ms,poll_interval_ms,delay_ms,delay_context);
+}
 
-    /*
-     * NV0000_ALLOC_PARAMETERS from the public R535 SDK: hClient, processID,
-     * 100-byte processName, and aligned pOsPidInfo. The pointer stays NULL.
-     */
-    put32(params,client);
-    memcpy(params+8U,"VantaOS",7U);
-    out->in_flight_stage=1U;
-    s=nvx_gsp_rm_alloc_sync(manager,0U,0U,client,NVX_GSP_RM_CLASS_ROOT,0U,
-        params,120U,scratch,scratch_size,response,response_capacity,timeout_ms,
-        poll_interval_ms,delay_ms,delay_context,&operation);
-    if(s!=NVX_GSP_RMAPI_OK) { if(s!=NVX_GSP_RMAPI_TIMEOUT)out->in_flight_stage=0U; return s; }
-    out->client_created=1U;out->in_flight_stage=0U;
-
-    /*
-     * NV0080_ALLOC_PARAMETERS is 56 bytes in the public R535 ABI:
-     * deviceId, hClientShare, hTargetClient, hTargetDevice, flags,
-     * vaSpaceSize, vaStartInternal, vaLimitInternal, vaMode.
-     */
-    memset(params,0,sizeof(params));
-    put32(params+16U,device_flags);
-    put64(params+24U,device_va_size);
-    out->in_flight_stage=2U;
-    s=nvx_gsp_rm_alloc_sync(manager,client,client,device,
-        NVX_GSP_RM_CLASS_DEVICE_0,0U,params,56U,scratch,scratch_size,
+nvx_gsp_rmapi_status_t nvx_gsp_rm_resume_core_objects(
+    nvx_gsp_rpc_manager_t *manager,nvx_gsp_rm_core_objects_t *objects,
+    void *scratch,size_t scratch_size,void *response,size_t response_capacity,
+    uint32_t timeout_ms,uint32_t poll_interval_ms,
+    nvx_gsp_rmapi_delay_fn delay_ms,void *delay_context)
+{
+    uint8_t stage;
+    nvx_gsp_rmapi_status_t status,cleanup;
+    if(!manager||!objects||!scratch||!response||!timeout_ms||
+       !poll_interval_ms||!delay_ms||
+       overlaps(objects,sizeof(*objects),scratch,scratch_size)||
+       overlaps(objects,sizeof(*objects),response,response_capacity))
+        return NVX_GSP_RMAPI_INVALID_ARGUMENT;
+    stage=objects->in_flight_stage;
+    if(stage<NVX_GSP_RM_CORE_CREATE_CLIENT||
+       stage>NVX_GSP_RM_CORE_CREATE_VASPACE||
+       !objects->in_flight_operation.handle.valid)
+        return NVX_GSP_RMAPI_BUSY;
+    status=wait_core_operation(manager,objects,scratch,scratch_size,response,
+        response_capacity,timeout_ms,poll_interval_ms,delay_ms,delay_context);
+    if(status==NVX_GSP_RMAPI_TIMEOUT||
+       (status!=NVX_GSP_RMAPI_OK&&status!=NVX_GSP_RMAPI_REMOTE_ERROR))
+        return status;
+    if(status==NVX_GSP_RMAPI_REMOTE_ERROR) {
+        cleanup=nvx_gsp_rm_destroy_core_objects(manager,objects,scratch,
+            scratch_size,response,response_capacity,timeout_ms,poll_interval_ms,
+            delay_ms,delay_context);
+        return cleanup==NVX_GSP_RMAPI_OK?status:NVX_GSP_RMAPI_CLEANUP_FAILED;
+    }
+    mark_core_created(objects,stage);
+    return continue_core_allocations(manager,objects,scratch,scratch_size,
         response,response_capacity,timeout_ms,poll_interval_ms,delay_ms,
-        delay_context,&operation);
-    if(s!=NVX_GSP_RMAPI_OK) {
-        if(s==NVX_GSP_RMAPI_TIMEOUT)return s;
-        out->in_flight_stage=0U;
-        {
-            nvx_gsp_rmapi_status_t cleanup=
-                nvx_gsp_rm_destroy_core_objects(manager,out,scratch,scratch_size,
-                    response,response_capacity,timeout_ms,poll_interval_ms,
-                    delay_ms,delay_context);
-            return cleanup==NVX_GSP_RMAPI_OK?s:NVX_GSP_RMAPI_CLEANUP_FAILED;
-        }
-    }
-    out->device_created=1U;out->in_flight_stage=0U;
-
-    /*
-     * NV_MEMORY_VIRTUAL_ALLOCATION_PARAMS is 24 bytes: offset, limit, hVASpace.
-     * Use offset 0 and NV01_NULL_OBJECT as the default parent address space.
-     */
-    memset(params,0,sizeof(params));
-    put64(params+8U,vaspace_limit);
-    put32(params+16U,0U);
-    out->in_flight_stage=3U;
-    s=nvx_gsp_rm_alloc_sync(manager,client,device,vaspace,
-        NVX_GSP_RM_CLASS_MEMORY_VIRTUAL,0U,params,24U,scratch,
-        scratch_size,response,response_capacity,timeout_ms,poll_interval_ms,
-        delay_ms,delay_context,&operation);
-    if(s!=NVX_GSP_RMAPI_OK) {
-        if(s==NVX_GSP_RMAPI_TIMEOUT)return s;
-        out->in_flight_stage=0U;
-        {
-            nvx_gsp_rmapi_status_t cleanup=
-                nvx_gsp_rm_destroy_core_objects(manager,out,scratch,scratch_size,
-                    response,response_capacity,timeout_ms,poll_interval_ms,
-                    delay_ms,delay_context);
-            return cleanup==NVX_GSP_RMAPI_OK?s:NVX_GSP_RMAPI_CLEANUP_FAILED;
-        }
-    }
-    out->vaspace_created=1U;out->in_flight_stage=0U;
-    return NVX_GSP_RMAPI_OK;
+        delay_context);
 }
 
 nvx_gsp_rmapi_status_t nvx_gsp_rm_destroy_core_objects(
@@ -404,36 +574,49 @@ nvx_gsp_rmapi_status_t nvx_gsp_rm_destroy_core_objects(
     nvx_gsp_rmapi_delay_fn delay_ms,void *delay_context)
 {
     nvx_gsp_rmapi_status_t status;
+    uint8_t stage;
     if(!manager||!objects||!scratch||!response||!timeout_ms||
-       !poll_interval_ms||!delay_ms||objects->in_flight_stage!=0U||
+       !poll_interval_ms||!delay_ms||
        overlaps(objects,sizeof(*objects),scratch,scratch_size)||
        overlaps(objects,sizeof(*objects),response,response_capacity))
         return NVX_GSP_RMAPI_INVALID_ARGUMENT;
 
-    /* RM objects form a parent/child tree: never free a parent while a child
-       remains live or has an uncertain outcome. Preserve flags on failure. */
+    if(objects->in_flight_stage>=NVX_GSP_RM_CORE_CREATE_CLIENT&&
+       objects->in_flight_stage<=NVX_GSP_RM_CORE_CREATE_VASPACE)
+        return NVX_GSP_RMAPI_BUSY;
+    if(objects->in_flight_stage) {
+        stage=objects->in_flight_stage;
+        if(stage<NVX_GSP_RM_CORE_FREE_VASPACE||
+           stage>NVX_GSP_RM_CORE_FREE_CLIENT||
+           !objects->in_flight_operation.handle.valid)
+            return NVX_GSP_RMAPI_BUSY;
+        status=wait_core_operation(manager,objects,scratch,scratch_size,
+            response,response_capacity,timeout_ms,poll_interval_ms,
+            delay_ms,delay_context);
+        if(status!=NVX_GSP_RMAPI_OK)return status;
+        mark_core_freed(objects,stage);
+    }
+
     if(objects->vaspace_created) {
-        status=free_core_object(manager,objects->client_handle,
-            objects->device_handle,objects->vaspace_handle,scratch,scratch_size,
-            response,response_capacity,timeout_ms,poll_interval_ms,
-            delay_ms,delay_context);
-        if(status!=NVX_GSP_RMAPI_OK)return status;
-        objects->vaspace_created=0U;
-    }
-    if(objects->device_created) {
-        status=free_core_object(manager,objects->client_handle,
-            objects->client_handle,objects->device_handle,scratch,scratch_size,
-            response,response_capacity,timeout_ms,poll_interval_ms,
-            delay_ms,delay_context);
-        if(status!=NVX_GSP_RMAPI_OK)return status;
-        objects->device_created=0U;
-    }
-    if(objects->client_created) {
-        status=free_core_object(manager,objects->client_handle,0U,
-            objects->client_handle,scratch,scratch_size,response,
+        status=submit_core_free(manager,objects,NVX_GSP_RM_CORE_FREE_VASPACE,
+            objects->client_handle,objects->device_handle,
+            objects->vaspace_handle,scratch,scratch_size,response,
             response_capacity,timeout_ms,poll_interval_ms,delay_ms,delay_context);
         if(status!=NVX_GSP_RMAPI_OK)return status;
-        objects->client_created=0U;
+    }
+    if(objects->device_created) {
+        status=submit_core_free(manager,objects,NVX_GSP_RM_CORE_FREE_DEVICE,
+            objects->client_handle,objects->client_handle,
+            objects->device_handle,scratch,scratch_size,response,
+            response_capacity,timeout_ms,poll_interval_ms,delay_ms,delay_context);
+        if(status!=NVX_GSP_RMAPI_OK)return status;
+    }
+    if(objects->client_created) {
+        status=submit_core_free(manager,objects,NVX_GSP_RM_CORE_FREE_CLIENT,
+            objects->client_handle,0U,objects->client_handle,scratch,
+            scratch_size,response,response_capacity,timeout_ms,
+            poll_interval_ms,delay_ms,delay_context);
+        if(status!=NVX_GSP_RMAPI_OK)return status;
     }
     return NVX_GSP_RMAPI_OK;
 }
@@ -451,8 +634,16 @@ static nvx_gsp_rmapi_status_t finish_sync(
      * Release succeeds only after completion; on timeout it is deliberately
      * not attempted because an in-flight reply can still arrive later.
      */
-    if(status!=NVX_GSP_RMAPI_TIMEOUT&&out->handle.valid)
-        (void)nvx_gsp_rpc_release(manager,&out->handle);
+    /*
+     * Only a decoded success or remote RM rejection has a known outcome.
+     * Keep the RPC handle for timeout, transport/device loss, or malformed
+     * replies so the caller can resume or quarantine the uncertain operation.
+     */
+    if((status==NVX_GSP_RMAPI_OK||status==NVX_GSP_RMAPI_REMOTE_ERROR)&&
+       out->handle.valid) {
+        if(nvx_gsp_rpc_release(manager,&out->handle)!=NVX_GSP_RPC_OK)
+            return NVX_GSP_RMAPI_RPC_ERROR;
+    }
     return status;
 }
 

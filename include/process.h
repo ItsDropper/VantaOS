@@ -99,6 +99,9 @@ typedef struct process_wait_queue
     spinlock_t lock;
     /* One bit per PID; stale bits are validated against process.wait_queue. */
     uint32_t waiters[(PROCESS_MAX + 31U) / 32U];
+    /* MPSC deferred-wake node: pending is 0 idle, 1 reserved, or 2 linked. */
+    struct process_wait_queue *deferred_next;
+    volatile uint32_t deferred_pending;
 } process_wait_queue_t;
 
 void process_initialize(void);
@@ -167,6 +170,15 @@ int process_wait_queue_sleep_until_locked(process_wait_queue_t* queue,
                                           uint64_t deadline_ticks);
 uint32_t process_wait_queue_wake_one(process_wait_queue_t* queue);
 uint32_t process_wait_queue_wake_all(process_wait_queue_t* queue);
+/*
+ * IRQ-safe publication only. Publish the atomic predicate first. One means
+ * enqueued or coalesced, not delivered. Zero means no entry was accepted;
+ * retain a polling/retry path rather than dropping the wake. The queue must
+ * remain alive until the scheduler drains deferred wakes.
+ */
+int process_wait_queue_wake_one_deferred(process_wait_queue_t* queue);
+/* CPU 0 scheduler-tick consumer; drains a bounded batch. */
+void process_wait_queue_drain_deferred(void);
 int process_terminate(uint32_t pid);
 void process_block_current(void);
 void process_terminate_current(void);

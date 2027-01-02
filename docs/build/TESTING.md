@@ -238,3 +238,17 @@ The host-only `scripts/test_vfs_handles.c` test blocks backend reads and writes 
 - Security auditing, fuzzing, sanitizers suitable for this freestanding target, and formal verification.
 
 The next useful test increments are end-to-end interaction tests for ring-3 apps and copy/move/archive round-trips, malformed ELF and user-fault containment tests, allocation-failure recovery, repeated scheduler stress, and focused page-table/memory-manager invariants. Tests should be added alongside each new subsystem instead of relying on a single boot marker.
+
+
+## Process interrupt-frame stack bounds
+
+The host regression for `process_stack_frame_bounds_valid()` exercises the
+same bounds predicate used by `process_stack_is_valid_locked()` before the
+scheduler reads a saved context. It checks the exact minimum extent for a
+ring-0 frame (19 qwords) and a ring-3 frame (21 qwords, including saved RSP
+and SS), as well as truncated frames, pointers below the stack, misalignment,
+unknown code selectors, invalid ranges, and near-`UINTPTR_MAX` arithmetic.
+
+This validates the bounds of an already-saved scheduler frame. It does not
+detect a stack overflow before a frame is saved and does not provide guard
+pages or canaries; those remain separate kernel-stack hardening work.

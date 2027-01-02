@@ -6,6 +6,7 @@
  */
 
 #include "process_internal.h"
+#include "process_stack_bounds.h"
 #include "cpu_local.h"
 #include "spinlock.h"
 
@@ -188,16 +189,19 @@ int process_stack_is_valid_locked(const process_t* process)
         return 0;
 
     uintptr_t stack_base = (uintptr_t)process->kernel_stack;
-    uintptr_t stack_end =
-        process->kernel_stack == (void*)(uintptr_t)&stack_bottom ?
-        (uintptr_t)&stack_top : stack_base + PROCESS_STACK_SIZE;
+    uintptr_t stack_end;
+    if (process->kernel_stack == (void*)(uintptr_t)&stack_bottom)
+        stack_end = (uintptr_t)&stack_top;
+    else
+    {
+        if (stack_base > UINTPTR_MAX - PROCESS_STACK_SIZE)
+            return 0;
+        stack_end = stack_base + PROCESS_STACK_SIZE;
+    }
     uintptr_t frame = (uintptr_t)process->stack_pointer;
 
-    /* Every interrupt frame has RIP, CS and RFLAGS. A user task can be
-       preempted while executing either ring-3 code or a ring-0 syscall.
-       The saved frame's CS, not the process type, determines its shape. */
-    if (frame < stack_base || frame > stack_end ||
-        stack_end - frame < 19U * sizeof(uint64_t))
+    /* Validate the complete privilege-dependent frame before dereferencing it. */
+    if (!process_stack_frame_bounds_valid(frame, stack_base, stack_end))
         return 0;
 
     const uint64_t* values = (const uint64_t*)frame;

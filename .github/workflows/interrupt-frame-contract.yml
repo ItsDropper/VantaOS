@@ -9,6 +9,9 @@ on:
       - "arch/x86_64/isr.asm"
       - "arch/x86_64/idt.c"
       - "scripts/test_exception_frame.c"
+      - "include/process_stack_bounds.h"
+      - "kernel/proc/process.c"
+      - "scripts/test_process_stack_bounds.c"
       - ".github/workflows/interrupt-frame-contract.yml"
   push:
     branches:
@@ -38,3 +41,9 @@ jobs:
             scripts/test_exception_frame.c \
             -o /tmp/vantaos-exception-frame-test
           /tmp/vantaos-exception-frame-test
+      - name: Test process interrupt-frame stack bounds
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            scripts/test_process_stack_bounds.c \
+            -o /tmp/vantaos-process-stack-bounds-test
+          /tmp/vantaos-process-stack-bounds-test

@@ -15,6 +15,7 @@ typedef struct
     uint32_t registers[256];
     uint8_t writes[APIC_IOAPIC_MAX_REDIRECTION_INDEX + 1U];
     uint32_t write_count;
+    uint8_t drop_write_register;
 } fake_ioapic_t;
 
 static uint32_t fake_read(void* context, uint8_t reg)
@@ -27,14 +28,17 @@ static void fake_write(void* context, uint8_t reg, uint32_t value)
 {
     fake_ioapic_t* fake = context;
     assert(fake->write_count < sizeof(fake->writes));
-    fake->registers[reg] = value;
     fake->writes[fake->write_count++] = reg;
+    if (reg == fake->drop_write_register)
+        return;
+    fake->registers[reg] = value;
 }
 
 static void test_masks_all_and_preserves_configuration(void)
 {
     fake_ioapic_t fake;
     memset(&fake, 0, sizeof(fake));
+    fake.drop_write_register = 0xFFU;
 
     for (uint32_t i = 0U; i <= 7U; ++i)
     {
@@ -60,10 +64,35 @@ static void test_masks_all_and_preserves_configuration(void)
     }
 }
 
+static void test_stops_when_mask_write_does_not_read_back(void)
+{
+    fake_ioapic_t fake;
+    memset(&fake, 0, sizeof(fake));
+    fake.drop_write_register = 0x12U;
+    fake.registers[0x10U] = 0x20U;
+    fake.registers[0x12U] = 0x21U;
+    fake.registers[0x14U] = 0x22U;
+
+    apic_ioapic_register_io_t io = {
+        .context = &fake,
+        .read = fake_read,
+        .write = fake_write
+    };
+
+    assert(!apic_ioapic_mask_all(&io, 2U));
+    assert((fake.registers[0x10U] & APIC_IOAPIC_REDIR_MASK) != 0U);
+    assert((fake.registers[0x12U] & APIC_IOAPIC_REDIR_MASK) == 0U);
+    assert((fake.registers[0x14U] & APIC_IOAPIC_REDIR_MASK) == 0U);
+    assert(fake.write_count == 2U);
+    assert(fake.writes[0] == 0x10U);
+    assert(fake.writes[1] == 0x12U);
+}
+
 static void test_single_entry_and_full_register_range(void)
 {
     fake_ioapic_t fake;
     memset(&fake, 0, sizeof(fake));
+    fake.drop_write_register = 0xFFU;
     apic_ioapic_register_io_t io = {
         .context = &fake,
         .read = fake_read,
@@ -77,6 +106,7 @@ static void test_single_entry_and_full_register_range(void)
            (0x1234U | APIC_IOAPIC_REDIR_MASK));
 
     memset(&fake, 0, sizeof(fake));
+    fake.drop_write_register = 0xFFU;
     assert(apic_ioapic_mask_all(&io, APIC_IOAPIC_MAX_REDIRECTION_INDEX));
     assert(fake.write_count == APIC_IOAPIC_MAX_REDIRECTION_INDEX + 1U);
     assert(fake.writes[0] == 0x10U);
@@ -105,6 +135,7 @@ static void test_rejects_invalid_interfaces_and_indices_without_writes(void)
 {
     fake_ioapic_t fake;
     memset(&fake, 0, sizeof(fake));
+    fake.drop_write_register = 0xFFU;
     apic_ioapic_register_io_t io = {
         .context = &fake,
         .read = fake_read,
@@ -124,6 +155,7 @@ static void test_rejects_invalid_interfaces_and_indices_without_writes(void)
 int main(void)
 {
     test_masks_all_and_preserves_configuration();
+    test_stops_when_mask_write_does_not_read_back();
     test_single_entry_and_full_register_range();
     test_decodes_version_register_bounds();
     test_rejects_invalid_interfaces_and_indices_without_writes();

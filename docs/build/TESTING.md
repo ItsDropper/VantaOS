@@ -2,6 +2,19 @@
 
 This document distinguishes what automation actually checks from what is still untested. A green CI run means the listed assertions passed; it does not prove every code path or every hardware configuration works.
 
+## I/O APIC redirection masking (host-side)
+
+`scripts/test_apic_ioapic.c` compiles the production redirection-mask helper
+against a register-I/O fixture. In addition to selector bounds and preservation
+of the other low-word configuration bits, it verifies that each mask write is
+read back before the helper reports success. A fixture that silently drops a
+write must cause the operation to fail immediately without proceeding to later
+entries.
+
+This proves the helper's fail-closed readback contract only. It does not emulate
+MMIO ordering, an actual I/O APIC, interrupt delivery, local-APIC EOI handling,
+or spurious interrupts. The dedicated QEMU routing/EOI matrix remains open.
+
 ## Interrupt vector registry lifecycle
 
 `scripts/test_device_irq.c` compiles the production vector registry with `DEVICE_IRQ_TEST` and exercises vector exhaustion, registration, callback dispatch, release, and concurrent callback/release ordering. Its threaded regression holds a callback in flight while another thread closes the vector; it requires release to observe the closing state and wait until the callback exits before making the vector reusable. This validates the registry's software admission/drain protocol on the host. It does not emulate APIC delivery, prove device-side interrupt masking, or prove that a controller has drained posted MSI/MSI-X messages; each driver must establish those hardware conditions before calling release.
